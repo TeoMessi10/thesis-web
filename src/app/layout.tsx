@@ -3,7 +3,6 @@ import { Playfair_Display, JetBrains_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import Grain from "@/components/Grain";
 import Nav from "@/components/Nav";
-import { getQuotes } from "@/lib/market";
 
 /* Typsnitt via next/font. Variabelnamnen (--font-playfair osv.) refereras av
    @theme-tokensen i globals.css — egna namn för att undvika cirkelreferens
@@ -34,15 +33,16 @@ export const metadata: Metadata = {
     "AI-driven research för nordiska investerare. Varje påstående källhänvisat till exakt paragraf i rapporten.",
 };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  /* OMXS30 i naven — SSR-värde som klienten sedan live-uppdaterar. */
-  const omx = (await getQuotes(["OMXS30"])).get("OMXS30");
-
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  /* OMXS30 i naven hämtas av klienten via /api/quotes (useLiveQuotes pollar
+     direkt när startdata saknas). Layouten får ALDRIG blockera första
+     renderingen på ett externt EODHD-anrop — på serverless är in-memory-
+     cachen ofta kall och väntetiden syns på varje sidvisning. */
   return (
     <html lang="sv" className={`${serif.variable} ${mono.variable} ${sans.variable}`}>
       <body className="bg-ink font-sans text-[16px] leading-[1.65] text-ivory">
         <Grain />
-        <Nav initialOmx={omx} />
+        <Nav />
         {children}
       </body>
     </html>

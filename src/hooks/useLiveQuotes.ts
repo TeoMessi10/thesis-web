@@ -66,8 +66,10 @@ export function useLiveQuotes(tickers: string[], initial: QuotesRecord = {}) {
       if (!cancelled) timer = setTimeout(poll, nextMs);
     };
 
-    /* SSR-datan visas direkt; första pollningen sker efter ett intervall. */
-    timer = setTimeout(poll, POLL_OPEN_MS);
+    /* Med SSR-data väntar första pollningen ett intervall; utan startdata
+       (t.ex. OMXS30 i naven) hämtar vi direkt så UI:t inte står tomt. */
+    const hasData = Object.keys(quotesRef.current).length > 0;
+    timer = setTimeout(poll, hasData ? POLL_OPEN_MS : 0);
 
     const onVisible = () => {
       if (typeof document !== "undefined" && !document.hidden) {

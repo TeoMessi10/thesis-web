@@ -11,15 +11,31 @@ export default function NavAuth() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const supabase = createClient();
-    supabase.auth.getUser().then(({ data }) => {
-      setEmail(data.user?.email ?? null);
+    /* Knappen får ALDRIG utebli: felar/hänger Supabase (nätverk, saknade
+       env-värden) visar vi "Logga in" istället för en tom platshållare. */
+    const failsafe = setTimeout(() => setReady(true), 2500);
+
+    let supabase: ReturnType<typeof createClient>;
+    try {
+      supabase = createClient();
+    } catch {
       setReady(true);
-    });
+      return () => clearTimeout(failsafe);
+    }
+
+    supabase.auth
+      .getUser()
+      .then(({ data }) => setEmail(data.user?.email ?? null))
+      .catch(() => setEmail(null))
+      .finally(() => setReady(true));
+
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       setEmail(session?.user?.email ?? null);
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      clearTimeout(failsafe);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   /* Reserverad bredd tills sessionen lästs — undviker layouthopp i nav. */

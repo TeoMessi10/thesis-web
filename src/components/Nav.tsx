@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import NavAuth from "@/components/NavAuth";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { fmtPrice } from "@/lib/format";
-import type { Quote } from "@/lib/quote";
 
 const LINKS: { href: string; label: string }[] = [
   { href: "/", label: "Översikt" },
@@ -15,9 +14,10 @@ const LINKS: { href: string; label: string }[] = [
   { href: "/#pris", label: "Pris" },
 ];
 
-export default function Nav({ initialOmx }: { initialOmx?: Quote }) {
+export default function Nav() {
   const [scrolled, setScrolled] = useState(false);
-  const { quotes } = useLiveQuotes(["OMXS30"], initialOmx ? { OMXS30: initialOmx } : {});
+  /* OMXS30 hämtas av klienten via /api/quotes — pollar direkt vid mount. */
+  const { quotes } = useLiveQuotes(["OMXS30"]);
   const omx = quotes.OMXS30;
 
   useEffect(() => {

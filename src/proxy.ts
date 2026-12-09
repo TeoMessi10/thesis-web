@@ -8,10 +8,13 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Matcha alla sökvägar utom statiska filer och bilder:
-     * - _next/static, _next/image
-     * - favicon.ico och vanliga bildformat
+     * Kör session-refresh BARA där den behövs — varje träff kostar en
+     * nätverksrundresa till Supabase. Undantas:
+     * - startsidan (|$), /login, /signup, /api — publika, läser ingen session
+     *   på servern (NavAuth kollar inloggning client-side)
+     * - _next/static, _next/image, favicon.ico och bildfiler
+     * Kvar blir skyddade sidor: /dashboard och /[ticker].
      */
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api|login|signup|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$|$).*)",
   ],
 };

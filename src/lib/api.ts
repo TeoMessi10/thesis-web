@@ -8,9 +8,13 @@ const API_ORIGIN =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ?? "http://127.0.0.1:8000";
 const API_BASE = `${process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000"}/api/v1`;
 
-/** Hämtar ett bolag baserat på ticker. Kastar fel om bolaget inte finns. */
+/** Hämtar ett bolag baserat på ticker. Kastar fel om bolaget inte finns.
+   Namn/sektor ändras nästan aldrig — cachas 1 h så dashboard/bolagssidor
+   inte väntar på backend (Railway kan dessutom kallstarta). */
 export async function getCompany(ticker: string): Promise<Company> {
-  const res = await fetch(`${API_BASE}/companies/${ticker}`);
+  const res = await fetch(`${API_BASE}/companies/${ticker}`, {
+    next: { revalidate: 3600 },
+  });
   if (!res.ok) {
     if (res.status === 404) {
       throw new Error(`Bolaget "${ticker}" hittades inte`);
