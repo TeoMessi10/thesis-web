@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import AskAiAction from "@/components/AskAiAction";
-import { fmtPct, fmtPrice } from "@/lib/format";
+import PriceChange from "@/components/PriceChange";
+import { fmtPrice } from "@/lib/format";
 import { filterRows, sortRows, type MarketRow, type Sort, type SortKey } from "@/lib/market-table";
 import type { StockQuoteSnapshot } from "@/lib/stock-quote";
 import type { CompanyListItem } from "@/lib/types";
@@ -38,19 +39,6 @@ function fmtTimestamp(iso: string): string {
   }).formatToParts(new Date(iso));
   const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
   return `${get("day")} ${get("month")} ${get("year")} kl. ${get("hour")}:${get("minute")}`;
-}
-
-function Change({ value }: { value: number | null | undefined }) {
-  if (value === null || value === undefined) {
-    return (
-      <span className="text-mute" title="Kurshistorik saknas">
-        —
-      </span>
-    );
-  }
-  const rounded = Math.round(value * 100) / 100;
-  if (rounded === 0) return <span className="text-ivory-2">{fmtPrice(0)}%</span>;
-  return <span className={rounded > 0 ? "text-sage" : "text-verm"}>{fmtPct(rounded)}</span>;
 }
 
 function useSnapshot(initial: StockQuoteSnapshot): StockQuoteSnapshot {
@@ -127,7 +115,7 @@ function Row({ company, quote }: MarketRow) {
           className="whitespace-nowrap px-4 py-4 text-right font-mono text-[14px] tabular-nums max-[900px]:p-0 max-[900px]:text-left max-[900px]:text-[13.5px]"
         >
           <span className="mb-0.5 hidden font-sans text-[11px] text-mute max-[900px]:block">{short}</span>
-          <Change value={quote?.[key]} />
+          <PriceChange value={quote?.[key]} />
         </td>
       ))}
       <td className="py-4 pl-4 pr-7 text-right max-[900px]:col-span-3 max-[900px]:p-0 max-[900px]:text-left">
