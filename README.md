@@ -23,16 +23,17 @@ is reached over REST.
   indexed company in one question box. The company is identified from the
   question (`resolveQuery()` in `src/lib/companies.ts`) or picked in an optional
   filter. `/dashboard?bolag=EVO&q=...` preselects the filter and asks directly.
-- **Company comparison and pages.** `/dashboard/bolag` compares the indexed
-  companies' key figures; `/{ticker}` (e.g. `/VOLV-B`) is an optional deep dive.
+- **Company comparison and pages.** `/dashboard/bolag` lists the companies
+  with their 1-day, 1-month and 1-year price change; `/{ticker}` (e.g. `/VOLV-B`)
+  is an optional deep dive.
 - **Market overview.** `/dashboard/marknad` lists all OMXS30 stocks with price
   and 1-day, 1-month and 1-year change in a sortable table, without charts.
 - **AI Q&A with citations.** Questions are answered by a thin RAG pipeline in
   the backend; every statement carries a page reference (`s. 12`).
 - **Report metrics.** Key figures are extracted from the latest report by the
   backend and shown with the exact value, unit and page number.
-- **Live market data.** The market overview uses Yahoo Finance; company pages and
-  the landing page use EODHD. Both are fetched server-side only.
+- **Live market data.** The market overview and company list use Yahoo Finance;
+  company pages and the landing page use EODHD. Both are fetched server-side only.
 - **Auth-gated product.** The AI functionality lives behind login
   (Supabase auth); the landing page is public.
 - **A future "thesis tracker"** will watch a user's investment assumptions and
@@ -48,7 +49,7 @@ primarily in Swedish; code and identifiers are in English.
 | Concern | Source | Notes |
 | --- | --- | --- |
 | Company page price and 6-month chart, OMXS30 index | **EODHD** | Real market data, ~15 min delayed. Server-side only. |
-| Market overview (`/dashboard/marknad`) | **Yahoo Finance** | Free, no key, ~15 min delayed. Server-side only. |
+| Market overview (`/dashboard/marknad`) and company list (`/dashboard/bolag`) | **Yahoo Finance** | Free, no key, ~15 min delayed. Server-side only. |
 | Report metrics, AI Q&A answers | **The reports (RAG + Claude)** | Every figure cited to a page number. |
 
 "Fundamentals" like P/E, P/S and dividend yield are **not** included yet — they
@@ -126,7 +127,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 | `npm run lint` | Run ESLint |
-| `npm test` | Unit tests for `src/lib` (Node's test runner, needs Node 22.18+) |
+| `npm test` | Unit tests for `src/lib` and page tests (Node's test runner, needs Node 22.18+) |
 
 ---
 
@@ -148,9 +149,9 @@ When the API contract changes, these types must be updated manually.
 
 ## Market overview quotes
 
-`getOmxs30Snapshot()` in `src/lib/market.ts` serves the table and
-`/api/omxs30-quotes` (login required). `src/lib/market-hours.ts` decides when the
-provider is called:
+`getOmxs30Snapshot()` in `src/lib/market.ts` serves `/dashboard/marknad`,
+`/dashboard/bolag` and `/api/omxs30-quotes` (login required).
+`src/lib/market-hours.ts` decides when the provider is called:
 
 | When (Stockholm time) | Provider calls |
 | --- | --- |
@@ -193,7 +194,7 @@ thesis-web/
 │   │   │   └── page.tsx          #   Server: fetches company + EODHD price + metrics
 │   │   ├── dashboard/
 │   │   │   ├── page.tsx          # AI workspace (requires login)
-│   │   │   ├── bolag/page.tsx    # Key-figure comparison (requires login)
+│   │   │   ├── bolag/page.tsx    # Companies with price change (requires login)
 │   │   │   └── marknad/page.tsx  # OMXS30 prices and performance (requires login)
 │   │   ├── login/
 │   │   │   └── page.tsx          # Login (redirects logged-in users)
@@ -209,6 +210,7 @@ thesis-web/
 │   │   ├── AnswerCard.tsx        # One answer: company badge, citations, key figures
 │   │   ├── AnswerText.tsx        # Renders the parsed answer with clickable citations
 │   │   ├── MarketTable.tsx       # Sortable, searchable OMXS30 table
+│   │   ├── PriceChange.tsx       # Signed, coloured price change in percent
 │   │   ├── ReportPending.tsx     # "Rapport kommer snart" state
 │   │   ├── KeyFigures.tsx        # Compact key-figure strip
 │   │   ├── MetricValue.tsx       # Value + unit exactly as reported
@@ -246,6 +248,9 @@ thesis-web/
 │   │       ├── client.ts         # Browser client (client components)
 │   │       ├── server.ts         # Server client (server components)
 │   │       └── middleware.ts     # updateSession — token refresh
+│   │
+│   ├── test/
+│   │   └── page-loader.mjs       # Lets `node --test` render TSX pages
 │   │
 │   └── proxy.ts                  # Next.js 16 proxy (session handling)
 │
