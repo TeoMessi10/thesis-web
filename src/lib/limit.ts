@@ -15,5 +15,3 @@ export function createLimiter(max: number) {
     }
   };
 }
-
-export type Limiter = ReturnType<typeof createLimiter>;

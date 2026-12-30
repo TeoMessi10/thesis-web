@@ -1,6 +1,6 @@
 /**
  * Börsdata — körs ENBART på servern (server components + route handlers).
- * Marknad-sidans OMXS30-tabell hämtas via `getOmxs30Snapshot()` längst ned
+ * Kurserna på Marknad och Bolag hämtas via `getOmxs30Snapshot()` längst ned
  * (Yahoo Finance). Allt annat i filen är EODHD och beskrivs här.
  *
  * Nyckeln (EODHD_API_KEY i .env.local) saknar NEXT_PUBLIC_-prefix och får
@@ -197,7 +197,7 @@ export async function getPriceHistory(ticker: string, months = 6): Promise<numbe
   }
 }
 
-/* ---- Marknad-sidan: alla OMXS30-bolag med 1D/1M/1Y ---- */
+/* ---- Marknad och Bolag: alla OMXS30-bolag med 1D/1M/1Y ---- */
 type Omxs30Service = () => Promise<StockQuoteSnapshot>;
 
 /* Next kan ladda modulen en gång per sida och route. Utan en gemensam plats i
