@@ -89,26 +89,6 @@ export function LivePrice({
   );
 }
 
-/** Bara procentförändringen — för t.ex. bolagskort. */
-export function LivePct({
-  ticker,
-  initial,
-  className = "",
-}: {
-  ticker: string;
-  initial?: Quote;
-  className?: string;
-}) {
-  const live = useLiveQuote(ticker);
-  const q = live ?? initial;
-  if (!q) return null;
-  return (
-    <span className={`tabular-nums ${q.changePct >= 0 ? "text-sage" : "text-verm"} ${className}`}>
-      {fmtPct(q.changePct)}
-    </span>
-  );
-}
-
 /** Bara prisdeltat (signerat absolut + procent) — för bolagshuvudet. */
 export function LiveDelta({
   ticker,

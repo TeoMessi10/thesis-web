@@ -19,8 +19,12 @@ is reached over REST.
 
 ## What we're building
 
-- **Search → company page.** A user searches a ticker and lands on
-  `/{ticker}` (e.g. `/VOLV-B`, `/EVO`).
+- **AI workspace.** Logged-in users land on `/dashboard` and ask about any
+  indexed company in one question box. The company is identified from the
+  question (`resolveQuery()` in `src/lib/companies.ts`) or picked in an optional
+  filter. `/dashboard?bolag=EVO&q=...` preselects the filter and asks directly.
+- **Company comparison and pages.** `/dashboard/bolag` compares the indexed
+  companies' key figures; `/{ticker}` (e.g. `/VOLV-B`) is an optional deep dive.
 - **AI Q&A with citations.** Questions are answered by a thin RAG pipeline in
   the backend; every statement carries a page reference (`s. 12`).
 - **Report metrics.** Key figures are extracted from the latest report by the
@@ -114,6 +118,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 | `npm run lint` | Run ESLint |
+| `npm test` | Unit tests for `src/lib` (Node's test runner, needs Node 22.18+) |
 
 ---
 
@@ -139,8 +144,9 @@ When the API contract changes, these types must be updated manually.
 - `src/lib/supabase/middleware.ts` — `updateSession` refreshes tokens
 - `src/proxy.ts` — Next.js 16 proxy (formerly `middleware.ts`) wires it all up
 
-Protected routes (`/dashboard`, `/{ticker}`) check `supabase.auth.getUser()`
-server-side and redirect to `/login` when there's no session.
+Protected routes (`/dashboard`, `/dashboard/bolag`, `/{ticker}`) call
+`requireUser()` server-side and redirect to `/login` when there's no session.
+Logged-in users who open `/` or `/login` are redirected to `/dashboard`.
 
 ---
 
@@ -151,12 +157,12 @@ thesis-web/
 ├── src/
 │   ├── app/                      # Next.js App Router
 │   │   ├── [ticker]/             # Dynamic company page (/VOLV-B, /EVO ...)
-│   │   │   ├── page.tsx          #   Server: fetches company + EODHD price + metrics
-│   │   │   └── AskBox.tsx        #   Client: AI Q&A with source citations
+│   │   │   └── page.tsx          #   Server: fetches company + EODHD price + metrics
 │   │   ├── dashboard/
-│   │   │   └── page.tsx          # Protected dashboard (requires login)
+│   │   │   ├── page.tsx          # AI workspace (requires login)
+│   │   │   └── bolag/page.tsx    # Key-figure comparison (requires login)
 │   │   ├── login/
-│   │   │   └── page.tsx          # Login (Supabase)
+│   │   │   └── page.tsx          # Login (redirects logged-in users)
 │   │   ├── signup/
 │   │   │   └── page.tsx          # Sign up (Supabase)
 │   │   ├── layout.tsx            # Root layout, fonts, nav, OMXS30
@@ -165,11 +171,16 @@ thesis-web/
 │   │   └── favicon.ico
 │   │
 │   ├── components/               # Reusable UI components
-│   │   ├── Nav.tsx               # Navbar (scroll styling, OMXS30)
-│   │   ├── NavAuth.tsx           # Logged-in / logged-out toggle in the nav
+│   │   ├── AskBox.tsx            # AI question box, shared by workspace and company page
+│   │   ├── AnswerCard.tsx        # One answer: company badge, citations, key figures
+│   │   ├── AnswerText.tsx        # Renders the parsed answer with clickable citations
+│   │   ├── KeyFigures.tsx        # Compact key-figure strip
+│   │   ├── MetricValue.tsx       # Value + unit exactly as reported
+│   │   ├── Nav.tsx               # Public navbar and logged-in workspace bar
+│   │   ├── NavAuth.tsx           # Log in, or email + log out
+│   │   ├── LoginForm.tsx         # Login form (Supabase)
 │   │   ├── SignOutButton.tsx     # Sign out
 │   │   ├── Hero.tsx              # Hero section with 3D terrain
-│   │   ├── HeroSearch.tsx        # Search box (typewriter + chips)
 │   │   ├── TerrainCanvas.tsx     # 3D terrain on canvas
 │   │   ├── Ticker.tsx            # Scrolling price tape
 │   │   ├── PriceChart.tsx        # Self-drawing price chart (SVG)
@@ -181,10 +192,14 @@ thesis-web/
 │   │   └── Footer.tsx
 │   │
 │   ├── hooks/
-│   │   └── useMotion.ts          # useReducedMotion, useInView, useFinePointer
+│   │   ├── useMotion.ts          # useReducedMotion, useInView, useFinePointer
+│   │   └── useSessionEmail.ts    # Logged-in user's email in the browser
 │   │
 │   ├── lib/
 │   │   ├── api.ts                # Client for thesis-api (getCompany, askCompany, getMetrics)
+│   │   ├── companies.ts          # Company register + question → company matching
+│   │   ├── answer.ts             # Parses answer markdown and page citations
+│   │   ├── metrics.ts            # Maps reported key figures to comparison columns
 │   │   ├── types.ts              # TS types mirror the backend's Pydantic models
 │   │   ├── market.ts             # EODHD: quotes, history, chart builder (server-only)
 │   │   └── supabase/
