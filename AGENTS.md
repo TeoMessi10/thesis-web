@@ -99,3 +99,20 @@ Tabeller: `companies`, `documents`, `chunks`, `company_summaries`, `query_logs`.
 - GitHub backend: https://github.com/TeoMessi10/thesis-api
 - GitHub frontend: https://github.com/TeoMessi10/thesis-web
 - Figma (design): https://www.figma.com/design/u5XwmHhF3rOKwdENKL6XlW/Thesis-%E2%80%93-Desktop-Mockups--Editorial-Terminal-?node-id=2-2 — använd Figma MCP (`get_design_context`) vid design-to-code; matcha layout mot skärmdump, inte genererad referenskod rakt av.
+
+## Arbetsflöde för agenter
+- Ett ärende per gren och pull request. Pusha aldrig till `main` och slå aldrig
+  ihop själv: `main` driftsätts till produktion på Vercel.
+- Ändra bara det som ärendet kräver. Är kravet oklart: stanna och fråga i ärendet.
+- Skriv aldrig nycklar eller lösenord i kod, commits, ärenden eller loggar.
+  Repot är publikt.
+- Installera: `npm install`. `npm ci` fungerar först när `package-lock.json` är
+  synkad. Ta inte med ändringar i låsfilen om ärendet inte gäller beroenden.
+- Kontrollera före pull request: `npx tsc --noEmit`, `npm run build` och
+  `npm run lint`. Projektet saknar automatiska tester.
+- Bygget behöver `NEXT_PUBLIC_SUPABASE_URL` och `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+  Påhittade värden räcker för att bygga.
+- Lint har redan fel på `main`. Lägg inte till nya, och rätta gamla bara om
+  ärendet gäller dem.
+- Pull requesten ska innehålla `Closes #<nummer>`, vad som ändrats, vilka
+  kontroller som körts med resultat, och vad som är osäkert.
