@@ -1,15 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import AskAiAction from "@/components/AskAiAction";
 import Footer from "@/components/Footer";
 import MetricValue from "@/components/MetricValue";
-import { getMetrics } from "@/lib/api";
-import { KNOWN_COMPANIES, type KnownCompany } from "@/lib/companies";
+import { getCompanies, getMetrics } from "@/lib/api";
+import { createLimiter, type Limiter } from "@/lib/limit";
 import { groupMetrics, METRIC_COLUMNS } from "@/lib/metrics";
 import { requireUser } from "@/lib/supabase/server";
-import type { MetricsResponse } from "@/lib/types";
+import type { CompanyListItem, MetricsResponse } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Bolag — Thesis" };
+
+/* Varje ocachad hämtning är ett Claude-anrop i backend — ställ dem i kö i
+   stället för att starta ett per bolag samtidigt. */
+const MAX_PARALLEL_METRICS = 5;
 
 const HEAD = "px-4 py-4 text-left font-mono text-[10px] font-medium uppercase tracking-[.14em] text-mute";
 const ROW =
@@ -19,10 +24,10 @@ const CELL =
 
 function CompanyRow({
   company,
-  quarter,
+  quarter = company.latest_period,
   children,
 }: {
-  company: KnownCompany;
+  company: CompanyListItem;
   quarter?: string | null;
   children: React.ReactNode;
 }) {
@@ -45,13 +50,7 @@ function CompanyRow({
       </th>
       {children}
       <td className="py-6 pl-4 pr-7 text-right max-[900px]:block max-[900px]:p-0 max-[900px]:pt-4 max-[900px]:text-left">
-        <Link
-          href={`/dashboard?bolag=${company.ticker}`}
-          aria-label={`Fråga AI:n om ${company.name}`}
-          className="inline-block whitespace-nowrap rounded-full border border-[rgba(255,79,46,.4)] bg-[rgba(255,79,46,.06)] px-4 py-2 font-mono text-[11px] text-verm transition-colors duration-300 hover:border-verm hover:bg-[rgba(255,79,46,.12)]"
-        >
-          Fråga AI:n →
-        </Link>
+        <AskAiAction company={company} />
       </td>
     </tr>
   );
@@ -68,10 +67,10 @@ function MessageCell({ children }: { children: React.ReactNode }) {
   );
 }
 
-async function MetricsRow({ company }: { company: KnownCompany }) {
+async function MetricsRow({ company, limit }: { company: CompanyListItem; limit: Limiter }) {
   let res: MetricsResponse | null = null;
   try {
-    res = await getMetrics(company.ticker);
+    res = await limit(() => getMetrics(company.ticker));
   } catch {
     // Raden visar ett meddelande i stället — övriga bolag påverkas inte.
   }
@@ -87,7 +86,7 @@ async function MetricsRow({ company }: { company: KnownCompany }) {
   const { columns, rest } = groupMetrics(res.metrics);
   return (
     <>
-      <CompanyRow company={company} quarter={res.quarter}>
+      <CompanyRow company={company} quarter={res.quarter ?? company.latest_period}>
         {METRIC_COLUMNS.map(({ label }, i) => {
           const metric = columns[i];
           return (
@@ -139,6 +138,11 @@ async function MetricsRow({ company }: { company: KnownCompany }) {
 export default async function CompaniesPage() {
   await requireUser();
 
+  const companies = await getCompanies();
+  const withReports = companies.filter((c) => c.has_reports);
+  const withoutReports = companies.filter((c) => !c.has_reports);
+  const limit = createLimiter(MAX_PARALLEL_METRICS);
+
   return (
     <>
       <main className="mx-auto min-h-[calc(100vh-120px)] max-w-wrap px-12 pb-24 pt-[132px] max-[1100px]:px-8 max-[900px]:pt-[160px] max-[640px]:px-5">
@@ -169,7 +173,7 @@ export default async function CompaniesPage() {
             </thead>
             <tbody className="max-[900px]:block">
               {/* Första extraktionen per bolag tar några sekunder — strömma raderna var för sig. */}
-              {KNOWN_COMPANIES.map((company) => (
+              {withReports.map((company) => (
                 <Suspense
                   key={company.ticker}
                   fallback={
@@ -178,8 +182,13 @@ export default async function CompaniesPage() {
                     </CompanyRow>
                   }
                 >
-                  <MetricsRow company={company} />
+                  <MetricsRow company={company} limit={limit} />
                 </Suspense>
+              ))}
+              {withoutReports.map((company) => (
+                <CompanyRow key={company.ticker} company={company}>
+                  <MessageCell>Nyckeltalen visas när bolagets senaste rapport är inläst.</MessageCell>
+                </CompanyRow>
               ))}
             </tbody>
           </table>

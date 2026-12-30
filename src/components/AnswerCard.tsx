@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import AnswerText from "@/components/AnswerText";
 import KeyFigures from "@/components/KeyFigures";
+import ReportPending from "@/components/ReportPending";
 import { citedPages, parseAnswer } from "@/lib/answer";
 
 const ML = "font-mono text-[10px] font-medium uppercase tracking-[.16em]";
@@ -15,8 +16,8 @@ export interface Exchange {
   companyName: string;
   /** Bolaget ärvdes från föregående fråga i stället för att nämnas. */
   followUp: boolean;
-  /** `null` medan svaret hämtas. */
-  result: { answer: string; pages: number[] } | { error: string } | null;
+  /** `null` medan svaret hämtas, "no-report" när bolaget saknar indexerad rapport. */
+  result: { answer: string; pages: number[] } | { error: string } | "no-report" | null;
 }
 
 function Answer({ answer, pages }: { answer: string; pages: number[] }) {
@@ -86,6 +87,7 @@ export default function AnswerCard({
   onRetry: () => void;
 }) {
   const { question, ticker, companyName, followUp, result } = exchange;
+  const noReport = result === "no-report";
 
   return (
     <article className="animate-rise overflow-hidden rounded-[18px] border border-hair-2 bg-[linear-gradient(170deg,#1A1610,#110E09)] motion-reduce:animate-none">
@@ -98,12 +100,14 @@ export default function AnswerCard({
               </span>
               {followUp && <span className="text-[12px] text-mute">från föregående fråga</span>}
             </span>
-            <Link
-              href={`/${ticker}`}
-              className="font-mono text-[11px] text-ivory-2 transition-colors duration-300 hover:text-verm"
-            >
-              Öppna bolagssida →
-            </Link>
+            {!noReport && (
+              <Link
+                href={`/${ticker}`}
+                className="font-mono text-[11px] text-ivory-2 transition-colors duration-300 hover:text-verm"
+              >
+                Öppna bolagssida →
+              </Link>
+            )}
           </div>
         )}
         <h2 className="font-serif text-[20px] font-bold leading-[1.35] [overflow-wrap:anywhere]">{question}</h2>
@@ -124,7 +128,13 @@ export default function AnswerCard({
         </div>
       )}
 
-      {result && "error" in result && (
+      {noReport && (
+        <div className="px-8 py-7 max-[640px]:px-5">
+          <ReportPending as="h3" name={companyName} />
+        </div>
+      )}
+
+      {result && !noReport && "error" in result && (
         <div role="alert" className="flex flex-wrap items-center gap-x-5 gap-y-3 px-8 py-6 text-[14px] text-verm max-[640px]:px-5">
           {result.error}
           <button
@@ -137,9 +147,9 @@ export default function AnswerCard({
         </div>
       )}
 
-      {result && "answer" in result && <Answer answer={result.answer} pages={result.pages} />}
+      {result && !noReport && "answer" in result && <Answer answer={result.answer} pages={result.pages} />}
 
-      {showFigures && <KeyFigures ticker={ticker} />}
+      {showFigures && !noReport && <KeyFigures ticker={ticker} />}
     </article>
   );
 }

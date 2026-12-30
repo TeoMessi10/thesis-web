@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import AnswerCard, { type Exchange } from "@/components/AnswerCard";
+import ReportPending from "@/components/ReportPending";
 import { askCompany } from "@/lib/api";
 import {
   findCompany,
-  KNOWN_COMPANIES,
   routeQuestion,
   type ClarifyReason,
   type QuestionRoute,
 } from "@/lib/companies";
+import type { CompanyListItem } from "@/lib/types";
 
 const PLACEHOLDER =
   "Fråga om vilket bolag som helst — t.ex. ”Vilka är de största riskerna i Volvos senaste rapport?” eller ”Hur utvecklades Ericssons rörelsemarginal?”";
@@ -38,12 +39,17 @@ type Clarification = Extract<QuestionRoute, { action: "clarify" }>;
 
 const companyName = (ticker: string) => findCompany(ticker)?.name ?? ticker;
 
+/* Så många bolag räknas upp i löptext innan antalet anges i stället. */
+const MAX_LISTED = 6;
+
 function clarifyText({ reason, tickers }: Clarification): { title: string; body: string } {
   const names = new Intl.ListFormat("sv", { type: "conjunction" }).format(tickers.map(companyName));
+  const indexed =
+    tickers.length > MAX_LISTED ? `rapporter från ${tickers.length} bolag` : `rapporter från ${names}`;
   const texts: Record<ClarifyReason, { title: string; body: string }> = {
     "no-company": {
       title: "Vilket bolag gäller frågan?",
-      body: `Välj ett bolag nedan eller nämn det i frågan. Just nu finns ${names} indexerade.`,
+      body: `Välj ett bolag nedan eller nämn det i frågan. Just nu finns ${indexed} indexerade.`,
     },
     multiple: {
       title: "Frågan nämner flera bolag",
@@ -61,9 +67,24 @@ function clarifyText({ reason, tickers }: Clarification): { title: string; body:
   return texts[reason];
 }
 
+function CompanyOptions({ label, companies }: { label: string; companies: CompanyListItem[] }) {
+  if (companies.length === 0) return null;
+  return (
+    <optgroup label={label}>
+      {companies.map((c) => (
+        <option key={c.ticker} value={c.ticker}>
+          {c.name} ({c.ticker})
+        </option>
+      ))}
+    </optgroup>
+  );
+}
+
 interface AskBoxProps {
   /** Låser rutan till ett bolag (bolagssidan). Utan det identifieras bolaget ur frågan. */
   company?: { ticker: string; name: string };
+  /** Valbara bolag i arbetsytan. Behövs inte när rutan är låst till ett bolag. */
+  companies?: CompanyListItem[];
   /** Förvalt bolag i filtret. */
   initialTicker?: string | null;
   /** Ställs automatiskt en gång vid laddning. */
@@ -71,7 +92,12 @@ interface AskBoxProps {
 }
 
 /** AI-frågerutan med svar. Delas av arbetsytan (/dashboard) och bolagssidan. */
-export default function AskBox({ company, initialTicker = null, initialQuestion }: AskBoxProps) {
+export default function AskBox({
+  company,
+  companies = [],
+  initialTicker = null,
+  initialQuestion,
+}: AskBoxProps) {
   const [text, setText] = useState("");
   const [filter, setFilter] = useState<string | null>(initialTicker);
   const [last, setLast] = useState<string | null>(null);
@@ -83,6 +109,9 @@ export default function AskBox({ company, initialTicker = null, initialQuestion 
 
   const loading = exchanges.some((e) => e.result === null);
   const lockedTicker = company?.ticker ?? filter;
+  const withReports = companies.filter((c) => c.has_reports);
+  const withoutReports = companies.filter((c) => !c.has_reports);
+  const lacksReport = (ticker: string | null) => withoutReports.some((c) => c.ticker === ticker);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -118,8 +147,9 @@ export default function AskBox({ company, initialTicker = null, initialQuestion 
     setText("");
     setClarification(null);
     setLast(ticker);
-    setExchanges((prev) => [{ id, question, ticker, companyName: name, followUp, result: null }, ...prev]);
-    fetchAnswer(id, ticker, question);
+    const result = lacksReport(ticker) ? "no-report" : null;
+    setExchanges((prev) => [{ id, question, ticker, companyName: name, followUp, result }, ...prev]);
+    if (!result) fetchAnswer(id, ticker, question);
   }
 
   function submit(raw: string) {
@@ -133,6 +163,7 @@ export default function AskBox({ company, initialTicker = null, initialQuestion 
       locked: filter,
       last,
       pending: clarification?.question || null,
+      available: withReports.map((c) => c.ticker),
     });
     if (route.action === "ask") {
       if (filter) setFilter(route.ticker);
@@ -140,6 +171,10 @@ export default function AskBox({ company, initialTicker = null, initialQuestion 
       return;
     }
     if (route.reason === "no-question") {
+      if (lacksReport(route.tickers[0])) {
+        ask(route.tickers[0], question);
+        return;
+      }
       setLast(route.tickers[0]);
       if (filter) setFilter(route.tickers[0]);
       setText("");
@@ -213,14 +248,11 @@ export default function AskBox({ company, initialTicker = null, initialQuestion 
                   setFilter(e.target.value || null);
                   setClarification(null);
                 }}
-                className="cursor-pointer appearance-none bg-transparent py-2 pl-4 pr-9 outline-none [&>option]:bg-ink-3 [&>option]:text-ivory"
+                className="max-w-[240px] cursor-pointer appearance-none truncate bg-transparent py-2 pl-4 pr-9 outline-none [&_optgroup]:bg-ink-3 [&_optgroup]:text-mute [&_option]:bg-ink-3 [&_option]:text-ivory"
               >
                 <option value="">Alla bolag (auto)</option>
-                {KNOWN_COMPANIES.map((c) => (
-                  <option key={c.ticker} value={c.ticker}>
-                    {c.name} ({c.ticker})
-                  </option>
-                ))}
+                <CompanyOptions label="Med rapport" companies={withReports} />
+                <CompanyOptions label="Rapport kommer snart" companies={withoutReports} />
               </select>
               <span aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2">
                 ▾
@@ -279,7 +311,13 @@ export default function AskBox({ company, initialTicker = null, initialQuestion 
         )}
       </div>
 
-      {exchanges.length === 0 && !clarification && (
+      {exchanges.length === 0 && !clarification && filter && lacksReport(filter) && (
+        <section className="mt-6 rounded-[18px] border border-hair-2 px-8 py-6 max-[640px]:px-5">
+          <ReportPending as="h2" name={companyName(filter)} />
+        </section>
+      )}
+
+      {exchanges.length === 0 && !clarification && !lacksReport(filter) && (
         <div className="mt-6 flex flex-wrap gap-2.5">
           {suggestions.map((s) => (
             <button key={s} type="button" onClick={() => submit(s)} className={PILL}>
@@ -292,7 +330,7 @@ export default function AskBox({ company, initialTicker = null, initialQuestion 
       {!company && (
         <nav aria-label="Bolag" className="mt-16 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-hair pt-6 text-[13px] text-mute">
           <span>Eller utforska ett bolag direkt (valfritt)</span>
-          {KNOWN_COMPANIES.map((c) => (
+          {withReports.map((c) => (
             <Link key={c.ticker} href={`/${c.ticker}`} className="text-ivory-2 transition-colors duration-300 hover:text-verm">
               {c.name}
             </Link>

@@ -6,9 +6,11 @@ import PriceChart from "@/components/PriceChart";
 import { LiveQuotesProvider, LivePrice, LiveDelta } from "@/components/LiveQuotes";
 import AskBox from "@/components/AskBox";
 import MetricValue from "@/components/MetricValue";
+import ReportPending from "@/components/ReportPending";
 
 /* ⚠️ BEHÅLL — befintliga API-anrop och typer. Designen byter ALDRIG ut detta. */
-import { getCompany, getMetrics } from "@/lib/api";
+import { getCompanies, getCompany, getMetrics } from "@/lib/api";
+import { matchExactTicker } from "@/lib/companies";
 import { Company, MetricsResponse } from "@/lib/types";
 import { getQuotes, getPriceHistory, buildChart, fmtSigned, fmtPct, Quote, ChartData } from "@/lib/market";
 import { getCompanyNews, type NewsArticle } from "@/lib/news";
@@ -102,6 +104,28 @@ export default async function CompanyPage({
   const { ticker } = await params;
   const { q: initialQuestion } = await searchParams;
 
+  /* OMXS30-bolag utan indexerad rapport har inget att analysera än. */
+  const companies = await getCompanies();
+  const listed = companies.find((c) => c.ticker === (matchExactTicker(ticker) ?? ticker));
+  if (listed && !listed.has_reports) {
+    return (
+      <main className="pt-[68px] max-[900px]:pt-[116px]">
+        <div className="mx-auto max-w-wrap px-12 pb-[140px] pt-[120px] max-[1100px]:px-8 max-[640px]:px-5">
+          <div className={`${ML} mb-5 text-brass`}>
+            {listed.ticker}
+            {listed.sector && <>&nbsp;&nbsp;·&nbsp;&nbsp;{listed.sector}</>}
+          </div>
+          <ReportPending as="h1" name={listed.name} />
+          <div className="mt-9 flex flex-wrap gap-x-9 gap-y-4 font-mono text-[11px] uppercase tracking-[.18em] text-verm">
+            <Link href="/dashboard">← Till Analys &amp; AI</Link>
+            <Link href="/dashboard/marknad">Se kursen på Marknad →</Link>
+          </div>
+        </div>
+        <Footer />
+      </main>
+    );
+  }
+
   /* ⚠️ BEHÅLL — datahämtningen sker exakt som innan, inkl. felhantering. */
   let company: Company | null = null;
   let error: string | null = null;
@@ -120,8 +144,11 @@ export default async function CompanyPage({
             {error ?? "Något gick fel."}
           </h1>
           <p className="mt-5 max-w-[480px] text-[15px] text-ivory-2">
-            Kontrollera tickern eller gå tillbaka och sök på nytt. Tillgängliga bolag just nu:{" "}
-            <span className="font-mono text-[13px] text-ivory">VOLV-B · ERIC-B · EVO</span>
+            Kontrollera tickern eller se alla{" "}
+            <Link href="/dashboard/bolag" className="text-ivory underline underline-offset-4 hover:text-verm">
+              tillgängliga bolag
+            </Link>
+            .
           </p>
           <Link
             href="/dashboard"
