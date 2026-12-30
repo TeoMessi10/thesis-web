@@ -9,6 +9,17 @@ export interface Company {
   created_at: string;
 }
 
+/** Rad i GET /api/v1/companies. */
+export type CompanyListItem = {
+  id: string;
+  ticker: string;
+  name: string;
+  sector: string | null;
+  has_reports: boolean;
+  latest_period: string | null; // t.ex. "Q3 2026", "Q4 2025/2026" eller "Helår 2025"
+  latest_released_at: string | null; // t.ex. "2026-10-23"
+};
+
 export interface Source {
   page_number: number;
   similarity: number;

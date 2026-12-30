@@ -1,5 +1,8 @@
 /**
- * Börsdata via EODHD — körs ENBART på servern (server components + route handlers).
+ * Börsdata — körs ENBART på servern (server components + route handlers).
+ * Marknad-sidans OMXS30-tabell hämtas via `getOmxs30Snapshot()` längst ned
+ * (Yahoo Finance). Allt annat i filen är EODHD och beskrivs här.
+ *
  * Nyckeln (EODHD_API_KEY i .env.local) saknar NEXT_PUBLIC_-prefix och får
  * aldrig nå webbläsaren. Importera ALDRIG den här modulen som *värde* i en
  * "use client"-komponent — använd `import type` eller hämta data via /api/quotes.
@@ -16,7 +19,13 @@
  */
 
 import type { Quote, QuoteSnapshot } from "./quote";
+import type { StockQuoteSnapshot } from "./stock-quote";
+import { KNOWN_COMPANIES } from "./companies";
 import { spendBudget } from "./eodhd-budget";
+import { isMarketOpen } from "./market-hours";
+import { createQuoteService } from "./quote-service";
+import { createSupabaseQuoteStore } from "./quote-store";
+import { yahooProvider } from "./yahoo";
 
 export type { Quote, QuoteSnapshot } from "./quote";
 export type { ChartData } from "./quote-chart";
@@ -64,22 +73,6 @@ function toSymbol(ticker: string): string {
 }
 function fromSymbol(code: string): string {
   return code.replace(/\.(ST|INDX)$/, "");
-}
-
-/* ---- Marknadstider (Stockholm, mån–fre 09:00–17:30) ---- */
-export function isMarketOpen(now: Date = new Date()): boolean {
-  const tz = "Europe/Stockholm";
-  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(now);
-  if (weekday === "Sat" || weekday === "Sun") return false;
-  const hm = new Intl.DateTimeFormat("en-GB", {
-    timeZone: tz,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(now);
-  const [h, m] = hm.split(":").map(Number);
-  const mins = h * 60 + m;
-  return mins >= 9 * 60 && mins <= 17 * 60 + 30;
 }
 
 /* ---- Realtidskurser: en delad, budgetstyrd cache ---- */
@@ -202,4 +195,21 @@ export async function getPriceHistory(ticker: string, months = 6): Promise<numbe
   } catch {
     return cached?.closes ?? null;
   }
+}
+
+/* ---- Marknad-sidan: alla OMXS30-bolag med 1D/1M/1Y ---- */
+type Omxs30Service = () => Promise<StockQuoteSnapshot>;
+
+/* Next kan ladda modulen en gång per sida och route. Utan en gemensam plats i
+   processen skulle varje kopia få sin egen cache och göra egna anrop. */
+const shared = globalThis as typeof globalThis & { omxs30Service?: Omxs30Service };
+
+/** Byt `provider` för att använda en annan kurskälla än Yahoo Finance. */
+export function getOmxs30Snapshot(): Promise<StockQuoteSnapshot> {
+  shared.omxs30Service ??= createQuoteService({
+    tickers: KNOWN_COMPANIES.map((c) => c.ticker),
+    provider: yahooProvider,
+    store: createSupabaseQuoteStore(),
+  });
+  return shared.omxs30Service();
 }

@@ -25,12 +25,14 @@ is reached over REST.
   filter. `/dashboard?bolag=EVO&q=...` preselects the filter and asks directly.
 - **Company comparison and pages.** `/dashboard/bolag` compares the indexed
   companies' key figures; `/{ticker}` (e.g. `/VOLV-B`) is an optional deep dive.
+- **Market overview.** `/dashboard/marknad` lists all OMXS30 stocks with price
+  and 1-day, 1-month and 1-year change in a sortable table, without charts.
 - **AI Q&A with citations.** Questions are answered by a thin RAG pipeline in
   the backend; every statement carries a page reference (`s. 12`).
 - **Report metrics.** Key figures are extracted from the latest report by the
   backend and shown with the exact value, unit and page number.
-- **Live market data.** Prices, daily change and the 6-month chart come from
-  EODHD (real, server-side only).
+- **Live market data.** The market overview uses Yahoo Finance; company pages and
+  the landing page use EODHD. Both are fetched server-side only.
 - **Auth-gated product.** The AI functionality lives behind login
   (Supabase auth); the landing page is public.
 - **A future "thesis tracker"** will watch a user's investment assumptions and
@@ -41,11 +43,12 @@ primarily in Swedish; code and identifiers are in English.
 
 ---
 
-## Two data sources (important mental model)
+## Data sources (important mental model)
 
 | Concern | Source | Notes |
 | --- | --- | --- |
-| Stock price, daily change, 6-month chart, OMXS30 | **EODHD** | Real market data, ~15 min delayed. Server-side only. |
+| Company page price and 6-month chart, OMXS30 index | **EODHD** | Real market data, ~15 min delayed. Server-side only. |
+| Market overview (`/dashboard/marknad`) | **Yahoo Finance** | Free, no key, ~15 min delayed. Server-side only. |
 | Report metrics, AI Q&A answers | **The reports (RAG + Claude)** | Every figure cited to a page number. |
 
 "Fundamentals" like P/E, P/S and dividend yield are **not** included yet — they
@@ -95,12 +98,17 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 
 # EODHD — SERVER ONLY. No NEXT_PUBLIC_ prefix: must never reach the browser.
 EODHD_API_KEY=your-eodhd-key
+
+# Optional, SERVER ONLY. Shares the market overview's quotes between server
+# instances through the `stock_quotes` table. Without it: in-memory cache.
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 ```
 
-> ⚠️ Never give the frontend the Supabase **secret** key, and never add a
-> `NEXT_PUBLIC_` prefix to `EODHD_API_KEY`. `src/lib/market.ts` is server-only —
-> do not import it from a `"use client"` component; pass fetched data down as
-> props instead.
+> ⚠️ Never add a `NEXT_PUBLIC_` prefix to `EODHD_API_KEY` or
+> `SUPABASE_SERVICE_ROLE_KEY`, and never let either reach the browser. The service
+> role key bypasses RLS and is only used by `src/lib/quote-store.ts`, for the
+> `stock_quotes` table. `src/lib/market.ts` is server-only — do not import it from
+> a `"use client"` component; pass fetched data down as props instead.
 
 ### 3. Run the dev server
 
@@ -128,12 +136,36 @@ The REST client lives in `src/lib/api.ts` (base URL `http://127.0.0.1:8000/api/v
 
 | Function | Endpoint | Purpose |
 | --- | --- | --- |
+| `getCompanies()` | `GET /companies` | OMXS30 list with report status; falls back to the local catalog |
 | `getCompany(ticker)` | `GET /companies/{ticker}` | Company details |
 | `getMetrics(ticker)` | `GET /companies/{ticker}/metrics` | Key figures extracted from the report (cited) |
 | `askCompany(ticker, q)` | `POST /companies/{ticker}/ask` | RAG Q&A answer + sources |
 
 TypeScript types in `src/lib/types.ts` **mirror the backend's Pydantic models**.
 When the API contract changes, these types must be updated manually.
+
+---
+
+## Market overview quotes
+
+`getOmxs30Snapshot()` in `src/lib/market.ts` serves the table and
+`/api/omxs30-quotes` (login required). `src/lib/market-hours.ts` decides when the
+provider is called:
+
+| When (Stockholm time) | Provider calls |
+| --- | --- |
+| Trading days 09:00–17:30 | At most one refresh per 15 minutes |
+| After 17:50 on trading days | One refresh, to store the closing prices |
+| Evenings, weekends, holidays | None |
+
+Two exceptions outside trading hours: an empty cache is filled, and if nobody
+visited after the last close, the missed closing prices are fetched once.
+
+One refresh runs at a time per server instance. Instances share quotes through
+the Supabase table `stock_quotes` (migration in `thesis-api`) when
+`SUPABASE_SERVICE_ROLE_KEY` is set. If the key or the table is missing, each
+instance uses its own memory. To use another source, implement `QuoteProvider`
+(`src/lib/stock-quote.ts`) and pass it in `getOmxs30Snapshot()`.
 
 ---
 
@@ -144,7 +176,8 @@ When the API contract changes, these types must be updated manually.
 - `src/lib/supabase/middleware.ts` — `updateSession` refreshes tokens
 - `src/proxy.ts` — Next.js 16 proxy (formerly `middleware.ts`) wires it all up
 
-Protected routes (`/dashboard`, `/dashboard/bolag`, `/{ticker}`) call
+Protected routes (`/dashboard`, `/dashboard/bolag`, `/dashboard/marknad`,
+`/{ticker}`) call
 `requireUser()` server-side and redirect to `/login` when there's no session.
 Logged-in users who open `/` or `/login` are redirected to `/dashboard`.
 
@@ -160,7 +193,8 @@ thesis-web/
 │   │   │   └── page.tsx          #   Server: fetches company + EODHD price + metrics
 │   │   ├── dashboard/
 │   │   │   ├── page.tsx          # AI workspace (requires login)
-│   │   │   └── bolag/page.tsx    # Key-figure comparison (requires login)
+│   │   │   ├── bolag/page.tsx    # Key-figure comparison (requires login)
+│   │   │   └── marknad/page.tsx  # OMXS30 prices and performance (requires login)
 │   │   ├── login/
 │   │   │   └── page.tsx          # Login (redirects logged-in users)
 │   │   ├── signup/
@@ -174,6 +208,8 @@ thesis-web/
 │   │   ├── AskBox.tsx            # AI question box, shared by workspace and company page
 │   │   ├── AnswerCard.tsx        # One answer: company badge, citations, key figures
 │   │   ├── AnswerText.tsx        # Renders the parsed answer with clickable citations
+│   │   ├── MarketTable.tsx       # Sortable, searchable OMXS30 table
+│   │   ├── ReportPending.tsx     # "Rapport kommer snart" state
 │   │   ├── KeyFigures.tsx        # Compact key-figure strip
 │   │   ├── MetricValue.tsx       # Value + unit exactly as reported
 │   │   ├── Nav.tsx               # Public navbar and logged-in workspace bar
@@ -201,7 +237,11 @@ thesis-web/
 │   │   ├── answer.ts             # Parses answer markdown and page citations
 │   │   ├── metrics.ts            # Maps reported key figures to comparison columns
 │   │   ├── types.ts              # TS types mirror the backend's Pydantic models
-│   │   ├── market.ts             # EODHD: quotes, history, chart builder (server-only)
+│   │   ├── market.ts             # EODHD quotes/history + OMXS30 snapshot (server-only)
+│   │   ├── quote-service.ts      # Caching and refresh of the OMXS30 quotes
+│   │   ├── quote-store.ts        # Supabase cache, `stock_quotes` (server-only)
+│   │   ├── yahoo.ts              # Yahoo Finance provider and 1D/1M/1Y calculation
+│   │   ├── market-hours.ts       # Trading hours, Swedish holidays, refresh rules
 │   │   └── supabase/
 │   │       ├── client.ts         # Browser client (client components)
 │   │       ├── server.ts         # Server client (server components)
@@ -243,6 +283,8 @@ thesis-web/
   the earnings calendar are locked, so P/E, P/S, dividend yield and "next report
   date" are not wired up. Quotes are cached for 5 minutes to respect the low
   daily quota.
+- **Yahoo Finance is unofficial.** The endpoint has no SLA or published terms for
+  commercial use, and can change without notice.
 - **Metrics cache.** The backend caches extracted metrics per company in
   process; it resets on backend restart, so the first page view per company
   after a restart is a few seconds slower.
@@ -253,7 +295,8 @@ thesis-web/
 
 The app deploys cleanly to [Vercel](https://vercel.com/new). Remember to set the
 environment variables (`NEXT_PUBLIC_SUPABASE_URL`,
-`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `EODHD_API_KEY`) in the project settings, and
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `EODHD_API_KEY` and optionally
+`SUPABASE_SERVICE_ROLE_KEY`) in the project settings, and
 point the API base in `src/lib/api.ts` at the deployed backend.
 
 ## Link to the site (still testing it )

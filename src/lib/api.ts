@@ -1,4 +1,5 @@
-import { Company, AskResponse, MetricsResponse } from "./types";
+import { companyList } from "./companies";
+import { Company, CompanyListItem, AskResponse, MetricsResponse } from "./types";
 
 /* Backend-origin. Sätts via NEXT_PUBLIC_API_BASE_URL i produktion (Railway-URL,
    t.ex. https://thesis-api.up.railway.app) och faller tillbaka på lokal backend
@@ -22,6 +23,24 @@ export async function getCompany(ticker: string): Promise<Company> {
     throw new Error(`Fel vid hämtning (${res.status})`);
   }
   return res.json();
+}
+
+/** Alla OMXS30-bolag, med uppgift om vilka som har en indexerad rapport.
+   Anropas server-side; cachas 5 min. Svarar inte backend, eller saknar den
+   endpointen, används den lokala katalogen i stället. */
+export async function getCompanies(): Promise<CompanyListItem[]> {
+  try {
+    const res = await fetch(`${API_BASE}/companies`, {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) throw new Error(`status ${res.status}`);
+    const companies: CompanyListItem[] = await res.json();
+    return companyList(companies);
+  } catch (e) {
+    console.warn("Kunde inte hämta bolagslistan, använder lokal katalog:", e instanceof Error ? e.message : e);
+    return companyList(null);
+  }
 }
 
 /** Nyckeltal extraherade ur senaste rapporten, med sidhänvisning.

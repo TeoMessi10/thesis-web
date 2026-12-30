@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchExactTicker, resolveQuery, routeQuestion, type QuestionContext } from "./companies.ts";
+import {
+  companyList,
+  KNOWN_COMPANIES,
+  matchExactTicker,
+  resolveQuery,
+  routeQuestion,
+  type QuestionContext,
+} from "./companies.ts";
 
 const VOLVO = "VOLV-B";
 const ERICSSON = "ERIC-B";
@@ -32,6 +39,79 @@ const MATCHES: [string, string][] = [
   ["evolution's risks", EVOLUTION],
 ];
 
+/* Hur användare faktiskt skriver namnen. Första namnet provas även i genitiv. */
+const OMXS30_NAMES: Record<string, string[]> = {
+  ABB: ["ABB"],
+  "ADDT-B": ["Addtech"],
+  ALFA: ["Alfa Laval", "ALFA"],
+  "ASSA-B": ["Assa Abloy", "Assa"],
+  AZN: ["AstraZeneca", "Astra Zeneca", "Astra"],
+  "ATCO-A": ["Atlas Copco", "Atlas"],
+  BOL: ["Boliden", "BOL"],
+  "EPI-A": ["Epiroc"],
+  EQT: ["EQT"],
+  "ERIC-B": ["Ericsson", "LM Ericsson"],
+  "ESSITY-B": ["Essity"],
+  EVO: ["Evolution", "Evolution Gaming"],
+  "HM-B": ["H&M", "HM", "H & M", "H och M", "Hennes & Mauritz", "Hennes och Mauritz"],
+  "HEXA-B": ["Hexagon"],
+  "INDU-C": ["Industrivärden"],
+  "INVE-B": ["Investor", "Investor AB"],
+  "NIBE-B": ["Nibe", "NIBE Industrier"],
+  "NDA-SE": ["Nordea", "Nordea Bank"],
+  "SAAB-B": ["Saab"],
+  SAND: ["Sandvik", "SAND"],
+  "SEB-A": ["SEB", "Skandinaviska Enskilda Banken"],
+  "SKA-B": ["Skanska"],
+  "SKFVER-B": ["SKF Vertevo", "Vertevo"],
+  "SKF-B": ["SKF"],
+  "SCA-B": ["SCA", "Svenska Cellulosa"],
+  "SHB-A": ["Handelsbanken", "Svenska Handelsbanken", "SHB"],
+  "SWED-A": ["Swedbank"],
+  SOBI: ["Sobi", "Swedish Orphan Biovitrum"],
+  "TEL2-B": ["Tele2", "Tele 2"],
+  TELIA: ["Telia", "Telia Company"],
+  "VOLV-B": ["Volvo"],
+};
+
+test("katalogen är de 31 värdepapperen i OMXS30", () => {
+  assert.equal(KNOWN_COMPANIES.length, 31);
+  assert.deepEqual(KNOWN_COMPANIES.map((c) => c.ticker).sort(), Object.keys(OMXS30_NAMES).sort());
+});
+
+for (const [ticker, names] of Object.entries(OMXS30_NAMES)) {
+  test(`känner igen ${names[0]} (${ticker}) i löptext, genitiv och som ticker`, () => {
+    const catalogName = KNOWN_COMPANIES.find((c) => c.ticker === ticker)!.name;
+    const questions = [
+      ...[...names, ticker, catalogName].map((name) => `Hur gick det för ${name} i Q3?`),
+      `Vad är ${names[0]}s rörelsemarginal?`,
+      `Vad är ${names[0]}:s rörelsemarginal?`,
+      `vilka risker lyfter ${names[0].toLowerCase()}s ledning fram?`,
+      `Vad är ${ticker}:s kassaflöde?`,
+      `Vad driver ${names[0]}-aktien?`,
+    ];
+    for (const question of questions) {
+      assert.deepEqual(resolveQuery(question), { status: "match", ticker, question });
+    }
+    for (const onlyName of [...names, catalogName, ticker, ticker.toLowerCase()]) {
+      assert.deepEqual(resolveQuery(onlyName), { status: "match", ticker, question: "" }, onlyName);
+    }
+    assert.deepEqual(resolveQuery(`${names[0]}, vilka risker finns?`), {
+      status: "match",
+      ticker,
+      question: "vilka risker finns?",
+    });
+  });
+}
+
+test("SKF och SKF Vertevo hålls isär men kan nämnas tillsammans", () => {
+  assert.deepEqual(resolveQuery("Jämför SKF och SKF Vertevo"), {
+    status: "multiple",
+    tickers: ["SKFVER-B", "SKF-B"],
+    question: "Jämför SKF och SKF Vertevo",
+  });
+});
+
 for (const [input, ticker] of MATCHES) {
   test(`matchar ${ticker}: ${input}`, () => {
     assert.deepEqual(resolveQuery(input), { status: "match", ticker, question: input });
@@ -43,7 +123,12 @@ for (const input of [
   "Hur ser marginalen ut?",
   "Vad säger evolutionsteorin?",
   "Finns det en revolution på gång?",
-  "Hur går det för Sandvik?",
+  "Hur går det för Lifco?",
+  "Hur mycket sand används i betong?",
+  "Vad är alfa i en portfölj?",
+  "What should an investor look for?",
+  "Var hittar jag investor relations?",
+  "Vad ska bolagen göra nu?",
   "Hur många bilar sålde Volvo Cars?",
   "",
 ]) {
@@ -91,10 +176,44 @@ test("ledande bolag med komma eller kolon skalas av frågan", () => {
 
 test("matchExactTicker är okänslig för skiftläge", () => {
   assert.equal(matchExactTicker("volv-b"), VOLVO);
-  assert.equal(matchExactTicker("SAND"), null);
+  assert.equal(matchExactTicker("sand"), "SAND");
+  assert.equal(matchExactTicker("LIFCO-B"), null);
 });
 
-const EMPTY: QuestionContext = { locked: null, last: null, pending: null };
+test("engelska ordet investor blir inte ett andra bolag", () => {
+  assert.equal(resolveQuery("What should investors know about Volvo?").status, "match");
+});
+
+test("bolagslistan utan API: alla 31, med rapport bara för de redan indexerade", () => {
+  const list = companyList(null);
+  assert.equal(list.length, 31);
+  assert.deepEqual(
+    list.filter((c) => c.has_reports).map((c) => c.ticker),
+    [ERICSSON, EVOLUTION, VOLVO],
+  );
+});
+
+test("bolagslistan: API:t har företräde och saknade OMXS30-bolag fylls på", () => {
+  const sandvik = {
+    id: "uuid",
+    ticker: "SAND",
+    name: "Sandvik AB",
+    sector: "Industri",
+    has_reports: true,
+    latest_period: "Q3 2026",
+    latest_released_at: "2026-10-19",
+  };
+  const list = companyList([sandvik]);
+  assert.equal(list.length, 31);
+  assert.deepEqual(list.filter((c) => c.has_reports), [sandvik]);
+});
+
+const EMPTY: QuestionContext = {
+  locked: null,
+  last: null,
+  pending: null,
+  available: [VOLVO, ERICSSON, EVOLUTION],
+};
 
 test("följdfråga utan bolagsnamn går till senaste bolaget", () => {
   assert.deepEqual(routeQuestion("Och kassaflödet?", { ...EMPTY, last: ERICSSON }), {
@@ -112,7 +231,7 @@ test("ett nytt bolagsnamn går före det senaste bolaget", () => {
   assert.equal(route.followUp, false);
 });
 
-test("första frågan utan bolag erbjuder alla bolag", () => {
+test("första frågan utan bolag erbjuder bolagen med rapport", () => {
   const route = routeQuestion("Vilka risker finns?", EMPTY);
   assert.ok(route.action === "clarify");
   assert.equal(route.reason, "no-company");

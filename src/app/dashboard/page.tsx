@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import AskBox from "@/components/AskBox";
 import Footer from "@/components/Footer";
+import { getCompanies } from "@/lib/api";
 import { matchExactTicker } from "@/lib/companies";
 import { requireUser } from "@/lib/supabase/server";
 
@@ -15,7 +16,7 @@ export default async function DashboardPage({
 }) {
   await requireUser();
 
-  const params = await searchParams;
+  const [params, companies] = await Promise.all([searchParams, getCompanies()]);
   const ticker = matchExactTicker(first(params.bolag) ?? "");
   const question = first(params.q);
 
@@ -29,7 +30,12 @@ export default async function DashboardPage({
           Svaren bygger enbart på bolagens egna rapporter, med sidhänvisning till varje påstående.
         </p>
         {/* Ny länk (t.ex. från Bolag-fliken) ska starta om arbetsytan med rätt förval. */}
-        <AskBox key={`${ticker}|${question}`} initialTicker={ticker} initialQuestion={question} />
+        <AskBox
+          key={`${ticker}|${question}`}
+          companies={companies}
+          initialTicker={ticker}
+          initialQuestion={question}
+        />
       </main>
       <Footer />
     </>
