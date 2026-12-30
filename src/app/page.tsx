@@ -6,6 +6,7 @@ import PriceChart from "@/components/PriceChart";
 import ThesisCard from "@/components/ThesisCard";
 import QADemo from "@/components/QADemo";
 import { getQuotes, getPriceHistory, buildChart, fmtSigned, fmtPct } from "@/lib/market";
+import { redirectIfLoggedIn } from "@/lib/supabase/server";
 
 /* Nordiska symboler i tickertejpen — riktiga kurser via EODHD. */
 const TAPE = ["OMXS30", "VOLV-B", "ERIC-B", "INVE-B", "ATCO-A", "SEB-A", "HM-B", "EVO", "SAND", "ABB"];
@@ -33,6 +34,8 @@ const OPPS = [
 ];
 
 export default async function Home() {
+  await redirectIfLoggedIn();
+
   const raw = new Date().toLocaleDateString("sv-SE", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const mastDate = raw.charAt(0).toUpperCase() + raw.slice(1);
 

@@ -8,13 +8,13 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Kör session-refresh BARA där den behövs — varje träff kostar en
-     * nätverksrundresa till Supabase. Undantas:
-     * - startsidan (|$), /login, /signup, /api — publika, läser ingen session
-     *   på servern (NavAuth kollar inloggning client-side)
-     * - _next/static, _next/image, favicon.ico och bildfiler
-     * Kvar blir skyddade sidor: /dashboard och /[ticker].
+     * Kör session-refresh på alla sidor som läser sessionen på servern: startsidan
+     * och /login (skickar inloggade vidare), /dashboard och /[ticker]. Server
+     * Components kan inte spara en förnyad token, så utan proxyn här skulle en
+     * utgången session förbrukas och användaren loggas ut. Utan sessionscookie
+     * görs inget nätverksanrop, så utloggade besökare påverkas inte.
+     * Undantas: /signup, /api, _next/static, _next/image, favicon.ico, bildfiler.
      */
-    "/((?!api|login|signup|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$|$).*)",
+    "/((?!api|signup|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };
