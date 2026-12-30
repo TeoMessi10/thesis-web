@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { requireUser } from "@/lib/supabase/server";
 import Footer from "@/components/Footer";
 import TerrainCanvas from "@/components/TerrainCanvas";
 import PriceChart from "@/components/PriceChart";
 import { LiveQuotesProvider, LivePrice, LiveDelta } from "@/components/LiveQuotes";
-import AskBox from "./AskBox";
+import AskBox from "@/components/AskBox";
+import MetricValue from "@/components/MetricValue";
 
 /* ⚠️ BEHÅLL — befintliga API-anrop och typer. Designen byter ALDRIG ut detta. */
 import { getCompany, getMetrics } from "@/lib/api";
@@ -95,11 +95,7 @@ export default async function CompanyPage({
   searchParams: Promise<{ q?: string }>;
 }) {
   /* AI-funktionaliteten (analys + Q&A) kräver inloggning. */
-  const supabase = await createClient();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth?.user) {
-    redirect("/login");
-  }
+  await requireUser();
 
   /* params/searchParams är Promises i nya App Router — måste awaitas.
      ?q= kommer från sökfältet och ställs automatiskt i AskBox. */
@@ -117,7 +113,7 @@ export default async function CompanyPage({
 
   if (!company) {
     return (
-      <main className="pt-[68px]">
+      <main className="pt-[68px] max-[900px]:pt-[116px]">
         <div className="mx-auto max-w-wrap px-12 pb-[140px] pt-[120px] max-[1100px]:px-8 max-[640px]:px-5">
           <div className={`${ML} mb-5 text-verm`}>Bolag saknas</div>
           <h1 className="max-w-[680px] font-serif text-[clamp(34px,4.6vw,54px)] font-extrabold leading-[1.06] tracking-[-.014em]">
@@ -131,7 +127,7 @@ export default async function CompanyPage({
             href="/dashboard"
             className="mt-9 inline-flex items-center gap-2.5 font-mono text-[11px] uppercase tracking-[.18em] text-verm"
           >
-            ← Tillbaka till översikten
+            ← Tillbaka till Analys &amp; AI
           </Link>
         </div>
         <Footer />
@@ -163,7 +159,7 @@ export default async function CompanyPage({
   const firstRest = restOfFirst.join("");
 
   return (
-    <main className="pt-[68px]">
+    <main className="pt-[68px] max-[900px]:pt-[116px]">
       {/* ===== Sidhuvud med graverat kurslandskap ===== */}
       <section className="relative isolate overflow-hidden">
         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[440px] opacity-45">
@@ -177,7 +173,7 @@ export default async function CompanyPage({
         <div className="mx-auto max-w-wrap px-12 pb-[58px] pt-[54px] max-[1100px]:px-8 max-[640px]:px-5">
           <div className={`${ML} mb-[26px] text-mute`}>
             <Link href="/dashboard" className="transition-colors duration-300 hover:text-ivory">
-              Översikt
+              Analys &amp; AI
             </Link>
             &nbsp;&nbsp;/&nbsp;&nbsp;{v.sector}&nbsp;&nbsp;/&nbsp;&nbsp;
             <span className="text-ivory-2">{v.name}</span>
@@ -222,7 +218,7 @@ export default async function CompanyPage({
           {/* Vänster: själva AI:t + redaktionellt material under */}
           <div className="min-w-0">
             {/* ⚠️ BEHÅLL — AskBox med askCompany-logiken. */}
-            <AskBox ticker={v.ticker} companyName={v.name} initialQuestion={initialQuestion} />
+            <AskBox company={{ ticker: v.ticker, name: v.name }} initialQuestion={initialQuestion} />
 
             {hasEditorial && (
               <article className="mt-12 border-t border-hair pt-12">
@@ -367,11 +363,7 @@ export default async function CompanyPage({
                       <span className="text-[13.5px] text-ivory-2">{row.label}</span>
                       <span className="shrink-0 text-right">
                         <span className="font-mono text-[15.5px] font-bold text-ivory">
-                          {row.value}
-                          {/* Dubblera inte enheten om värdet redan slutar med den (t.ex. "57,0%"). */}
-                          {row.unit && !row.value.endsWith(row.unit) ? (
-                            <span className="ml-1.5 text-[10.5px] font-normal text-mute">{row.unit}</span>
-                          ) : null}
+                          <MetricValue value={row.value} unit={row.unit} />
                         </span>
                         <span className="mt-[3px] block font-mono text-[9.5px] font-normal uppercase tracking-[.1em] text-verm">
                           s. {row.page}
