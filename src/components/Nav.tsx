@@ -19,6 +19,7 @@ const LINKS: { href: string; label: string }[] = [
 const TABS: { href: string; label: string }[] = [
   { href: "/dashboard", label: "Analys & AI" },
   { href: "/dashboard/bolag", label: "Bolag" },
+  { href: "/dashboard/marknad", label: "Marknad" },
 ];
 
 /* Sidor som kräver inloggning på servern: /dashboard/* och /[ticker]. Där är
@@ -82,12 +83,6 @@ function WorkspaceNav({ pathname, email }: { pathname: string; email: string | n
               </Link>
             );
           })}
-          <span aria-disabled="true" className={`${TAB} flex cursor-not-allowed items-center gap-2 text-mute`}>
-            Marknad
-            <span className="rounded-full border border-hair px-2 py-0.5 text-[9.5px] tracking-[.06em]">
-              OMXS30 · snart
-            </span>
-          </span>
         </div>
 
         <div className="ml-auto flex h-[68px] min-w-0 flex-1 items-center justify-end">
