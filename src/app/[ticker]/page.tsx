@@ -1,34 +1,25 @@
+import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound, permanentRedirect } from "next/navigation";
+import { Suspense } from "react";
 import { requireUser } from "@/lib/supabase/server";
 import Footer from "@/components/Footer";
 import TerrainCanvas from "@/components/TerrainCanvas";
-import PriceChart from "@/components/PriceChart";
-import { LiveQuotesProvider, LivePrice, LiveDelta } from "@/components/LiveQuotes";
+import CompanyMissing from "@/components/CompanyMissing";
+import CompanyPrice from "@/components/CompanyPrice";
+import PriceHistoryPanel from "@/components/PriceHistoryPanel";
 import AskBox from "@/components/AskBox";
 import MetricValue from "@/components/MetricValue";
 import ReportPending from "@/components/ReportPending";
 
 /* ⚠️ BEHÅLL — befintliga API-anrop och typer. Designen byter ALDRIG ut detta. */
-import { getCompanies, getCompany, getMetrics } from "@/lib/api";
-import { matchExactTicker } from "@/lib/companies";
-import { Company, MetricsResponse } from "@/lib/types";
-import { getQuotes, getPriceHistory, buildChart, fmtSigned, fmtPct, Quote, ChartData } from "@/lib/market";
-import { getCompanyNews, type NewsArticle } from "@/lib/news";
+import { getMetrics } from "@/lib/api";
+import { findCompanyByTicker } from "@/lib/company-lookup";
+import { CompanyListItem, MetricsResponse } from "@/lib/types";
+import { getCompanyHistory } from "@/lib/market";
+import { DEFAULT_PERIOD } from "@/lib/price-history";
 
 const ML = "font-mono text-[11px] font-medium uppercase tracking-[.2em]";
-
-/** Datum för nyhetslistan, sv-SE och Stockholmstid. Tom sträng vid ogiltigt. */
-function fmtNewsDate(iso: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return new Intl.DateTimeFormat("sv-SE", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "Europe/Stockholm",
-  }).format(d);
-}
 
 /** Fälten designen ritar. Mappa vår datatyp hit i adapt() — inte tvärtom. */
 interface CompanyView {
@@ -36,10 +27,6 @@ interface CompanyView {
   ticker: string;
   listing: string;
   sector: string;
-  price: number;
-  deltaAbs: string;
-  deltaPct: string;
-  up: boolean;
   quarter: string;
   summary: string[]; // stycken; första bokstaven blir dropcap
   sources: { label: string; href?: string }[];
@@ -49,29 +36,19 @@ interface CompanyView {
   /* Nyckeltal ur rapporten — exakta värden med sidhänvisning. */
   metrics: { label: string; value: string; unit: string | null; page: number }[];
   metricsQuarter: string | null;
-  chart?: { linePath: string; areaPath: string; end: { x: number; y: number }; gridLabels: string[] };
 }
 
 /* TODO(koppla): enda stället att ändra när backend levererar fler fält
    (sammanfattning från company_summaries, nyckeltal...).
    Sektioner utan data döljs automatiskt i renderingen nedan.
-   Pris och graf kommer från EODHD (riktig börsdata, server-side).
+   Pris och graf hämtas av CompanyPrice och CompanyChart (Yahoo, server-side).
    Nyckeltalen extraheras ur rapporten av backend — med sidhänvisning. */
-function adapt(
-  c: Company,
-  market?: { quote?: Quote; chart?: ChartData },
-  metricsRes?: MetricsResponse | null,
-): CompanyView {
-  const q = market?.quote;
+function adapt(c: CompanyListItem, metricsRes: MetricsResponse | null): CompanyView {
   return {
     name: c.name,
     ticker: c.ticker,
     listing: "OMXS",
     sector: c.sector ?? "—",
-    price: q?.price ?? 0,
-    deltaAbs: q ? fmtSigned(q.change) : "",
-    deltaPct: q ? fmtPct(q.changePct) : "",
-    up: (q?.changePct ?? 0) >= 0,
     quarter: "", // TODO(koppla): från company_summaries-endpoint
     summary: [], // TODO(koppla): AI-sammanfattningen — visas automatiskt när den finns
     sources: [],
@@ -85,102 +62,52 @@ function adapt(
       page: m.page_number,
     })),
     metricsQuarter: metricsRes?.quarter ?? null,
-    chart: market?.chart,
   };
 }
 
-export default async function CompanyPage({
-  params,
-  searchParams,
-}: {
+async function CompanyChart({ ticker, name }: { ticker: string; name: string }) {
+  const history = await getCompanyHistory(ticker, DEFAULT_PERIOD);
+  return <PriceHistoryPanel ticker={ticker} name={name} initial={history} />;
+}
+
+interface PageProps {
   params: Promise<{ ticker: string }>;
-  searchParams: Promise<{ q?: string }>;
-}) {
+  searchParams: Promise<{ q?: string | string[] }>;
+}
+
+export async function generateMetadata({ params }: Pick<PageProps, "params">): Promise<Metadata> {
+  const { ticker } = await params;
+  const company = await findCompanyByTicker(ticker).catch(() => null);
+  return { title: company ? `${company.name} (${company.ticker}) — Thesis` : "Bolag saknas — Thesis" };
+}
+
+export default async function CompanyPage({ params, searchParams }: PageProps) {
   /* AI-funktionaliteten (analys + Q&A) kräver inloggning. */
   await requireUser();
 
   /* params/searchParams är Promises i nya App Router — måste awaitas.
      ?q= kommer från sökfältet och ställs automatiskt i AskBox. */
   const { ticker } = await params;
-  const { q: initialQuestion } = await searchParams;
+  const { q } = await searchParams;
+  const initialQuestion = Array.isArray(q) ? q[0] : q;
 
-  /* OMXS30-bolag utan indexerad rapport har inget att analysera än. */
-  const companies = await getCompanies();
-  const listed = companies.find((c) => c.ticker === (matchExactTicker(ticker) ?? ticker));
-  if (listed && !listed.has_reports) {
-    return (
-      <main className="pt-[68px] max-[900px]:pt-[116px]">
-        <div className="mx-auto max-w-wrap px-12 pb-[140px] pt-[120px] max-[1100px]:px-8 max-[640px]:px-5">
-          <div className={`${ML} mb-5 text-brass`}>
-            {listed.ticker}
-            {listed.sector && <>&nbsp;&nbsp;·&nbsp;&nbsp;{listed.sector}</>}
-          </div>
-          <ReportPending as="h1" name={listed.name} />
-          <div className="mt-9 flex flex-wrap gap-x-9 gap-y-4 font-mono text-[11px] uppercase tracking-[.18em] text-verm">
-            <Link href="/dashboard">← Till Analys &amp; AI</Link>
-            <Link href="/dashboard/marknad">Se kursen på Marknad →</Link>
-          </div>
-        </div>
-        <Footer />
-      </main>
-    );
-  }
-
-  /* ⚠️ BEHÅLL — datahämtningen sker exakt som innan, inkl. felhantering. */
-  let company: Company | null = null;
-  let error: string | null = null;
+  let company: CompanyListItem | null;
   try {
-    company = await getCompany(ticker);
-  } catch (e) {
-    error = e instanceof Error ? e.message : "Okänt fel";
+    company = await findCompanyByTicker(ticker);
+  } catch {
+    return <CompanyMissing title="Bolaget kunde inte hämtas just nu" />;
+  }
+  /* Måste ske före första <Suspense>: när svaret börjat strömma är statuskoden redan 200. */
+  if (!company) notFound();
+  if (company.ticker !== ticker) {
+    const query = initialQuestion ? `?${new URLSearchParams({ q: initialQuestion })}` : "";
+    permanentRedirect(`/${company.ticker}${query}`);
   }
 
-  if (!company) {
-    return (
-      <main className="pt-[68px] max-[900px]:pt-[116px]">
-        <div className="mx-auto max-w-wrap px-12 pb-[140px] pt-[120px] max-[1100px]:px-8 max-[640px]:px-5">
-          <div className={`${ML} mb-5 text-verm`}>Bolag saknas</div>
-          <h1 className="max-w-[680px] font-serif text-[clamp(34px,4.6vw,54px)] font-extrabold leading-[1.06] tracking-[-.014em]">
-            {error ?? "Något gick fel."}
-          </h1>
-          <p className="mt-5 max-w-[480px] text-[15px] text-ivory-2">
-            Kontrollera tickern eller se alla{" "}
-            <Link href="/dashboard/bolag" className="text-ivory underline underline-offset-4 hover:text-verm">
-              tillgängliga bolag
-            </Link>
-            .
-          </p>
-          <Link
-            href="/dashboard"
-            className="mt-9 inline-flex items-center gap-2.5 font-mono text-[11px] uppercase tracking-[.18em] text-verm"
-          >
-            ← Tillbaka till Analys &amp; AI
-          </Link>
-        </div>
-        <Footer />
-      </main>
-    );
-  }
-
-  /* Riktig börsdata (EODHD) + nyckeltal extraherade ur rapporten (backend).
-     Misslyckas nyckeltalshämtningen (t.ex. inga rapporter indexerade) döljs panelen. */
-  const [quotes, history, metricsRes, news] = await Promise.all([
-    getQuotes([company.ticker]),
-    getPriceHistory(company.ticker),
-    getMetrics(company.ticker).catch(() => null),
-    getCompanyNews(company.ticker).catch(() => [] as NewsArticle[]),
-  ]);
-  const v = adapt(
-    company,
-    {
-      quote: quotes.get(company.ticker),
-      chart: history ? buildChart(history) : undefined,
-    },
-    metricsRes,
-  );
+  /* Nyckeltal extraherade ur rapporten (backend). Misslyckas hämtningen döljs panelen. */
+  const v = adapt(company, company.has_reports ? await getMetrics(company.ticker).catch(() => null) : null);
 
   const hasEditorial = v.summary.length > 0 || v.quote || v.risks.length > 0 || v.opps.length > 0;
-  const hasAside = v.chart !== undefined || v.metrics.length > 0;
 
   const [first, ...restOfFirst] = v.summary[0] ?? "";
   const firstRest = restOfFirst.join("");
@@ -215,37 +142,37 @@ export default async function CompanyPage({
                 {v.ticker}&nbsp;&nbsp;·&nbsp;&nbsp;{v.listing}&nbsp;&nbsp;·&nbsp;&nbsp;{v.sector}
               </div>
             </div>
-            {/* Prisblocket visas först när riktig prisdata finns — inga påhittade
-                nollor. Kursen live-uppdateras via /api/quotes. */}
-            {quotes.get(v.ticker) && (
-              <LiveQuotesProvider tickers={[v.ticker]} initial={Object.fromEntries(quotes)}>
-                <div className="text-right max-[640px]:text-left">
-                  <div className="font-serif text-[clamp(40px,5.4vw,64px)] font-extrabold leading-none tracking-[-.015em]">
-                    <LivePrice ticker={v.ticker} initial={quotes.get(v.ticker)} className="tabular-nums" />
-                  </div>
-                  <div className={`${ML} mt-[5px] text-mute`}>SEK</div>
-                  <div className="mt-[9px] font-mono text-[12.5px]">
-                    <LiveDelta ticker={v.ticker} initial={quotes.get(v.ticker)} />
-                    &nbsp;&nbsp;<span className="text-mute">IDAG</span>
-                  </div>
-                </div>
-              </LiveQuotesProvider>
-            )}
+            {/* Kurserna kan ta några sekunder när cachen är tom. */}
+            <Suspense
+              fallback={
+                <p role="status" className="text-[13px] text-mute">
+                  Hämtar kurs…
+                </p>
+              }
+            >
+              <CompanyPrice ticker={v.ticker} />
+            </Suspense>
           </div>
         </div>
       </section>
 
       {/* ===== AI-samtalet (huvudnumret) + rapportdata sida vid sida ===== */}
       <div className="mx-auto max-w-wrap px-12 pb-[110px] max-[1100px]:px-8 max-[640px]:px-5">
-        <div
-          className={`grid gap-12 max-[1100px]:grid-cols-1 ${
-            hasAside ? "grid-cols-[1.6fr_1fr]" : "mx-auto max-w-[880px] grid-cols-1"
-          }`}
-        >
+        <div className="grid grid-cols-[1.6fr_1fr] gap-12 max-[1100px]:grid-cols-1">
           {/* Vänster: själva AI:t + redaktionellt material under */}
           <div className="min-w-0">
             {/* ⚠️ BEHÅLL — AskBox med askCompany-logiken. */}
-            <AskBox company={{ ticker: v.ticker, name: v.name }} initialQuestion={initialQuestion} />
+            {company.has_reports ? (
+              <AskBox
+                key={`${v.ticker}|${initialQuestion}`}
+                company={{ ticker: v.ticker, name: v.name }}
+                initialQuestion={initialQuestion}
+              />
+            ) : (
+              <section className="rounded-[18px] border border-hair-2 px-8 py-6 max-[640px]:px-5">
+                <ReportPending as="h2" name={v.name} />
+              </section>
+            )}
 
             {hasEditorial && (
               <article className="mt-12 border-t border-hair pt-12">
@@ -344,102 +271,52 @@ export default async function CompanyPage({
             )}
           </div>
 
-          {/* Höger: marknadsdata extraherad ur rapporten (klistrad vid scroll) */}
-          {hasAside && (
-            <aside className="flex flex-col gap-7 self-start min-[1101px]:sticky min-[1101px]:top-[88px]">
-              {v.chart && (
-                <div className="rounded-[14px] border border-hair bg-[rgba(242,234,219,.018)] p-[22px]">
-                  <div className="mb-4 flex items-center justify-between">
-                    <span className={`${ML} text-mute`}>Pris · 6 mån</span>
-                    <div className="flex gap-2.5">
-                      {["1D", "1V", "1M", "6M", "1Å", "5Å"].map((r) => (
-                        <span
-                          key={r}
-                          className={`cursor-pointer font-mono text-[10px] transition-colors duration-300 hover:text-ivory ${r === "6M" ? "text-verm" : "text-mute"}`}
-                        >
-                          {r}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <PriceChart
-                    ariaLabel={`${v.name}, prisutveckling 6 månader`}
-                    linePath={v.chart.linePath}
-                    areaPath={v.chart.areaPath}
-                    end={v.chart.end}
-                    gridLabels={v.chart.gridLabels}
-                  />
-                </div>
-              )}
+          {/* Höger: kursgraf och nyckeltal ur rapporten (klistrad vid scroll) */}
+          <aside className="flex min-w-0 flex-col gap-7 self-start min-[1101px]:sticky min-[1101px]:top-[88px]">
+            <Suspense
+              fallback={
+                <p
+                  role="status"
+                  className="rounded-[14px] border border-hair bg-[rgba(242,234,219,.018)] px-[22px] py-24 text-center text-[13px] text-mute"
+                >
+                  Hämtar kurshistorik…
+                </p>
+              }
+            >
+              <CompanyChart ticker={v.ticker} name={v.name} />
+            </Suspense>
 
-              {v.metrics.length > 0 && (
-                <div className="rounded-[14px] border border-hair bg-[rgba(242,234,219,.018)] p-[22px]">
-                  <div className="mb-4 flex items-center justify-between">
-                    <span className={`${ML} text-mute`}>
-                      Nyckeltal{v.metricsQuarter ? ` · ${v.metricsQuarter}` : ""}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[.16em] text-verm">
-                      <span className="inline-block animate-spinSlow motion-reduce:animate-none">✦</span> Ur rapporten
+            {v.metrics.length > 0 && (
+              <div className="rounded-[14px] border border-hair bg-[rgba(242,234,219,.018)] p-[22px]">
+                <div className="mb-4 flex items-center justify-between">
+                  <span className={`${ML} text-mute`}>
+                    Nyckeltal{v.metricsQuarter ? ` · ${v.metricsQuarter}` : ""}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[9.5px] uppercase tracking-[.16em] text-verm">
+                    <span className="inline-block animate-spinSlow motion-reduce:animate-none">✦</span> Ur rapporten
+                  </span>
+                </div>
+                {v.metrics.map((row, i) => (
+                  <div
+                    key={row.label}
+                    className={`flex items-baseline justify-between gap-4 py-[13px] ${i > 0 ? "border-t border-hair" : ""}`}
+                  >
+                    <span className="text-[13.5px] text-ivory-2">{row.label}</span>
+                    <span className="shrink-0 text-right">
+                      <span className="font-mono text-[15.5px] font-bold text-ivory">
+                        <MetricValue value={row.value} unit={row.unit} />
+                      </span>
+                      <span className="mt-[3px] block font-mono text-[9.5px] font-normal uppercase tracking-[.1em] text-verm">
+                        s. {row.page}
+                      </span>
                     </span>
                   </div>
-                  {v.metrics.map((row, i) => (
-                    <div
-                      key={row.label}
-                      className={`flex items-baseline justify-between gap-4 py-[13px] ${i > 0 ? "border-t border-hair" : ""}`}
-                    >
-                      <span className="text-[13.5px] text-ivory-2">{row.label}</span>
-                      <span className="shrink-0 text-right">
-                        <span className="font-mono text-[15.5px] font-bold text-ivory">
-                          <MetricValue value={row.value} unit={row.unit} />
-                        </span>
-                        <span className="mt-[3px] block font-mono text-[9.5px] font-normal uppercase tracking-[.1em] text-verm">
-                          s. {row.page}
-                        </span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </aside>
-          )}
+                ))}
+              </div>
+            )}
+          </aside>
         </div>
       </div>
-
-      {/* ===== I nyheterna — färska artiklar om bolaget (EODHD, cachat 24 h) ===== */}
-      {news.length > 0 && (
-        <section className="mx-auto max-w-wrap px-12 pb-[120px] max-[1100px]:px-8 max-[640px]:px-5">
-          <div className="mb-7 flex items-baseline justify-between border-t border-hair pt-12">
-            <h2 className="font-serif text-[27px] font-bold">I nyheterna</h2>
-            <span className={`${ML} text-mute`}>Senaste om {v.name}</span>
-          </div>
-          <div className="grid grid-cols-2 gap-x-10 gap-y-9 max-[760px]:grid-cols-1">
-            {news.map((a) => (
-              <a
-                key={a.link}
-                href={a.link}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex h-full flex-col rounded-[16px] border border-hair bg-[rgba(242,234,219,.018)] p-8 transition-[border-color,transform,box-shadow] duration-300 ease-silk hover:-translate-y-0.5 hover:border-hair-2 hover:shadow-[0_20px_50px_rgba(0,0,0,.35)] max-[640px]:p-6"
-              >
-                <div className="mb-4 flex items-center justify-between gap-3">
-                  <span className={`${ML} truncate text-mute`}>
-                    {[fmtNewsDate(a.date), a.source].filter(Boolean).join("\u2002·\u2002")}
-                  </span>
-                  <span className="shrink-0 text-sm text-verm opacity-0 transition-opacity duration-300 group-hover:opacity-100">
-                    ↗
-                  </span>
-                </div>
-                <h3 className="font-serif text-[18px] font-bold leading-snug transition-colors duration-300 group-hover:text-verm">
-                  {a.title}
-                </h3>
-                {a.snippet && (
-                  <p className="mt-3.5 line-clamp-3 text-[13px] leading-[1.65] text-mute">{a.snippet}…</p>
-                )}
-              </a>
-            ))}
-          </div>
-        </section>
-      )}
 
       <Footer />
     </main>

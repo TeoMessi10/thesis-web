@@ -5,6 +5,7 @@ import {
   KNOWN_COMPANIES,
   matchExactTicker,
   resolveQuery,
+  routeOnCompanyPage,
   routeQuestion,
   type QuestionContext,
 } from "./companies.ts";
@@ -270,4 +271,25 @@ test("ett ensamt bolagsnamn besvarar det väntande förtydligandet", () => {
   const route = routeQuestion("Volvo", EMPTY);
   assert.ok(route.action === "clarify");
   assert.equal(route.reason, "no-question");
+});
+
+test("på en bolagssida blir allt om ett annat bolag en konflikt", () => {
+  const conflict = (tickers: string[], question: string) => ({
+    action: "clarify",
+    reason: "filter-conflict",
+    tickers,
+    question,
+  });
+  const route = (raw: string, pending: string | null = null) => routeOnCompanyPage(raw, VOLVO, pending);
+
+  assert.deepEqual(route("Hur gick Ericsson?"), conflict([VOLVO, ERICSSON], "Hur gick Ericsson?"));
+  assert.deepEqual(route("Ericsson"), conflict([VOLVO, ERICSSON], ""));
+  assert.deepEqual(route("Ericsson", "Hur gick Ericsson?"), conflict([VOLVO, ERICSSON], "Hur gick Ericsson?"));
+  assert.deepEqual(route("Volvo", "Hur gick Ericsson?"), {
+    action: "ask",
+    ticker: VOLVO,
+    question: "Hur gick Ericsson?",
+    followUp: false,
+  });
+  assert.equal(route("Hur gick det?").action, "ask");
 });

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import AskAiAction from "@/components/AskAiAction";
 import PriceChange from "@/components/PriceChange";
-import { fmtPrice } from "@/lib/format";
+import { fmtPrice, fmtTimestamp } from "@/lib/format";
 import { filterRows, sortRows, type MarketRow, type Sort, type SortKey } from "@/lib/market-table";
 import type { StockQuoteSnapshot } from "@/lib/stock-quote";
 import type { CompanyListItem } from "@/lib/types";
@@ -26,20 +26,6 @@ const COLUMNS: { key: SortKey; short: string; label: string }[] = [
 const FIELD =
   "rounded-full border border-hair-2 bg-ink-2 px-5 py-2.5 text-[16px] text-ivory outline-none transition-colors duration-300 placeholder:text-mute focus:border-verm min-[641px]:text-[14px]";
 const HEAD = "whitespace-nowrap px-4 py-4 font-mono text-[10px] font-medium uppercase tracking-[.14em]";
-
-/** T.ex. "30 december 2026 kl. 17:30", alltid svensk tid. */
-function fmtTimestamp(iso: string): string {
-  const parts = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Stockholm",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).formatToParts(new Date(iso));
-  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
-  return `${get("day")} ${get("month")} ${get("year")} kl. ${get("hour")}:${get("minute")}`;
-}
 
 function useSnapshot(initial: StockQuoteSnapshot): StockQuoteSnapshot {
   const [snapshot, setSnapshot] = useState(initial);

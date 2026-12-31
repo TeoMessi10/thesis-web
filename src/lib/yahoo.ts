@@ -7,6 +7,7 @@ import {
   type ProviderQuote,
   type QuoteProvider,
 } from "./stock-quote.ts";
+import type { HistoryProvider, Period, PriceHistory } from "./price-history.ts";
 
 const BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
 const TIMEOUT_MS = 8_000;
@@ -23,6 +24,7 @@ interface YahooChart {
             regularMarketTime?: number;
             firstTradeDate?: number | null;
             chartPreviousClose?: number;
+            dataGranularity?: string;
           };
           timestamp?: number[];
           indicators?: { quote?: { close?: (number | null)[] }[] };
@@ -81,17 +83,61 @@ export function parseYahooChart(ticker: string, body: unknown): ProviderQuote | 
   };
 }
 
+/* Tätare punkter ju kortare period, så att grafen får 20–260 punkter. */
+const HISTORY_RANGES: Record<Period, { range: string; interval: string }> = {
+  "1D": { range: "1d", interval: "5m" },
+  "1V": { range: "5d", interval: "30m" },
+  "1M": { range: "1mo", interval: "1d" },
+  "6M": { range: "6mo", interval: "1d" },
+  "1Å": { range: "1y", interval: "1d" },
+  "5Å": { range: "5y", interval: "1wk" },
+};
+
+/** Plockar ut kursserien ur ett svar från Yahoos chart-endpoint. */
+export function parseYahooHistory(body: unknown): PriceHistory | null {
+  const result = (body as YahooChart | null)?.chart?.result?.[0];
+  const closes = result?.indicators?.quote?.[0]?.close ?? [];
+  const points = (result?.timestamp ?? []).flatMap((time, i) => {
+    const close = closes[i];
+    return usable(close) ? [{ time, close }] : [];
+  });
+
+  /* Serien under dagen slutar före stängningsauktionen. Med senaste avslut som
+     sista punkt slutar grafen på samma kurs som visas i sidhuvudet. */
+  const { regularMarketPrice: price, regularMarketTime: time, dataGranularity } = result?.meta ?? {};
+  const intraday = dataGranularity?.endsWith("m");
+  if (intraday && usable(price) && time && points.length > 0 && time > points[points.length - 1].time) {
+    points.push({ time, close: price });
+  }
+
+  if (points.length < 2) return null;
+  const iso = (epochSeconds: number) => new Date(epochSeconds * 1000).toISOString();
+  return {
+    closes: points.map((p) => p.close),
+    from: iso(points[0].time),
+    to: iso(points[points.length - 1].time),
+  };
+}
+
+async function fetchChart(ticker: string, range: string, interval: string): Promise<unknown> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(ticker)}.ST?range=${range}&interval=${interval}`, {
+    cache: "no-store",
+    /* Yahoo avvisar anrop utan webbläsarlik User-Agent. */
+    headers: { "User-Agent": "Mozilla/5.0" },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`Yahoo svarade ${res.status} för ${ticker}`);
+  return res.json();
+}
+
 /** Gratis och utan nyckel, ca 15 minuters fördröjning. */
-export const yahooProvider: QuoteProvider = {
+export const yahooProvider: QuoteProvider & HistoryProvider = {
   source: "yahoo",
   async fetchQuote(ticker) {
-    const res = await fetch(`${BASE}/${encodeURIComponent(ticker)}.ST?range=1y&interval=1d`, {
-      cache: "no-store",
-      /* Yahoo avvisar anrop utan webbläsarlik User-Agent. */
-      headers: { "User-Agent": "Mozilla/5.0" },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`Yahoo svarade ${res.status} för ${ticker}`);
-    return parseYahooChart(ticker, await res.json());
+    return parseYahooChart(ticker, await fetchChart(ticker, "1y", "1d"));
+  },
+  async fetchHistory(ticker, period) {
+    const { range, interval } = HISTORY_RANGES[period];
+    return parseYahooHistory(await fetchChart(ticker, range, interval));
   },
 };

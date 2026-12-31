@@ -32,8 +32,8 @@ is reached over REST.
   the backend; every statement carries a page reference (`s. 12`).
 - **Report metrics.** Key figures are extracted from the latest report by the
   backend and shown with the exact value, unit and page number.
-- **Live market data.** The market overview and company list use Yahoo Finance;
-  company pages and the landing page use EODHD. Both are fetched server-side only.
+- **Live market data.** The market overview, company list and company pages use
+  Yahoo Finance; the landing page uses EODHD. Both are fetched server-side only.
 - **Auth-gated product.** The AI functionality lives behind login
   (Supabase auth); the landing page is public.
 - **A future "thesis tracker"** will watch a user's investment assumptions and
@@ -48,8 +48,8 @@ primarily in Swedish; code and identifiers are in English.
 
 | Concern | Source | Notes |
 | --- | --- | --- |
-| Company page price and 6-month chart, OMXS30 index | **EODHD** | Real market data, ~15 min delayed. Server-side only. |
-| Market overview (`/dashboard/marknad`) and company list (`/dashboard/bolag`) | **Yahoo Finance** | Free, no key, ~15 min delayed. Server-side only. |
+| Landing page quotes and chart, OMXS30 index in the public nav | **EODHD** | Real market data, ~15 min delayed. Server-side only. |
+| Company page price and chart (`/{ticker}`), market overview (`/dashboard/marknad`) and company list (`/dashboard/bolag`) | **Yahoo Finance** | Free, no key, ~15 min delayed. Server-side only. |
 | Report metrics, AI Q&A answers | **The reports (RAG + Claude)** | Every figure cited to a page number. |
 
 "Fundamentals" like P/E, P/S and dividend yield are **not** included yet — they
@@ -66,7 +66,7 @@ current EODHD free plan (fundamentals are locked there). See "Known limitations"
 - **Tailwind CSS v4** (CSS-first; configured via `@theme` in
   `src/app/globals.css`, no `tailwind.config.ts`)
 - **Supabase** for authentication (`@supabase/ssr`)
-- **EODHD** for market data
+- **Yahoo Finance** and **EODHD** for market data
 - Backend (separate repo): Python/FastAPI, Supabase (Postgres + pgvector),
   OpenAI embeddings, Anthropic Claude. **No LangChain/LlamaIndex.**
 
@@ -78,9 +78,9 @@ current EODHD free plan (fundamentals are locked there). See "Known limitations"
 
 - **Node.js 20.9+**
 - The backend [`thesis-api`](https://github.com/TeoMessi10/thesis-api) running
-  locally on `http://127.0.0.1:8000` (the API base is set in `src/lib/api.ts`)
+  locally on `http://127.0.0.1:8000` (override with `NEXT_PUBLIC_API_BASE`)
 - A Supabase project (URL + anon key)
-- An EODHD API key
+- Optional: an EODHD API key. Without it the landing page shows demo quotes.
 
 ### 1. Install dependencies
 
@@ -97,7 +97,10 @@ Create a `.env.local` file in the repo root (it is git-ignored):
 NEXT_PUBLIC_SUPABASE_URL=https://YOUR-PROJECT.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
 
-# EODHD — SERVER ONLY. No NEXT_PUBLIC_ prefix: must never reach the browser.
+# Optional. Backend origin without /api/v1. Default: http://127.0.0.1:8000
+NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000
+
+# Optional. EODHD — SERVER ONLY. No NEXT_PUBLIC_ prefix: must never reach the browser.
 EODHD_API_KEY=your-eodhd-key
 
 # Optional, SERVER ONLY. Shares the market overview's quotes between server
@@ -127,7 +130,7 @@ Open [http://localhost:3000](http://localhost:3000).
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 | `npm run lint` | Run ESLint |
-| `npm test` | Unit tests for `src/lib` and page tests (Node's test runner, needs Node 22.18+) |
+| `npm test` | Unit, page and component tests (Node's test runner, needs Node 22.18+) |
 
 ---
 
@@ -138,7 +141,7 @@ The REST client lives in `src/lib/api.ts` (base URL `http://127.0.0.1:8000/api/v
 | Function | Endpoint | Purpose |
 | --- | --- | --- |
 | `getCompanies()` | `GET /companies` | OMXS30 list with report status; falls back to the local catalog |
-| `getCompany(ticker)` | `GET /companies/{ticker}` | Company details |
+| `getCompany(ticker)` | `GET /companies/{ticker}` | Company details, `null` on 404 |
 | `getMetrics(ticker)` | `GET /companies/{ticker}/metrics` | Key figures extracted from the report (cited) |
 | `askCompany(ticker, q)` | `POST /companies/{ticker}/ask` | RAG Q&A answer + sources |
 
@@ -168,6 +171,18 @@ the Supabase table `stock_quotes` (migration in `thesis-api`) when
 instance uses its own memory. To use another source, implement `QuoteProvider`
 (`src/lib/stock-quote.ts`) and pass it in `getOmxs30Snapshot()`.
 
+## Company pages
+
+- **URL:** `/volv-b` redirects to `/VOLV-B`. Unknown tickers return 404
+  (`findCompanyByTicker()` in `src/lib/company-lookup.ts`).
+- **Price:** the same `getOmxs30Snapshot()` as above.
+- **Chart:** `getCompanyHistory()` in `src/lib/market.ts`. The page renders 6
+  months; the other periods (1D, 1V, 1M, 1Å, 5Å) are fetched on click through
+  `/api/price-history` (login required). History is cached in memory per company
+  and period, and refreshed by the same rules as the quotes.
+- **Questions about another company** are not answered from the page's report.
+  `AskBox` asks which company is meant and links to the other company's page.
+
 ---
 
 ## Authentication flow
@@ -191,7 +206,7 @@ thesis-web/
 ├── src/
 │   ├── app/                      # Next.js App Router
 │   │   ├── [ticker]/             # Dynamic company page (/VOLV-B, /EVO ...)
-│   │   │   └── page.tsx          #   Server: fetches company + EODHD price + metrics
+│   │   │   └── page.tsx          #   Server: company, Yahoo price + chart, metrics
 │   │   ├── dashboard/
 │   │   │   ├── page.tsx          # AI workspace (requires login)
 │   │   │   ├── bolag/page.tsx    # Companies with price change (requires login)
@@ -210,6 +225,8 @@ thesis-web/
 │   │   ├── AnswerCard.tsx        # One answer: company badge, citations, key figures
 │   │   ├── AnswerText.tsx        # Renders the parsed answer with clickable citations
 │   │   ├── MarketTable.tsx       # Sortable, searchable OMXS30 table
+│   │   ├── CompanyPrice.tsx      # Price and change in the company page header
+│   │   ├── PriceHistoryPanel.tsx # Company page chart with period buttons
 │   │   ├── PriceChange.tsx       # Signed, coloured price change in percent
 │   │   ├── ReportPending.tsx     # "Rapport kommer snart" state
 │   │   ├── KeyFigures.tsx        # Compact key-figure strip
@@ -239,7 +256,10 @@ thesis-web/
 │   │   ├── answer.ts             # Parses answer markdown and page citations
 │   │   ├── metrics.ts            # Maps reported key figures to comparison columns
 │   │   ├── types.ts              # TS types mirror the backend's Pydantic models
-│   │   ├── market.ts             # EODHD quotes/history + OMXS30 snapshot (server-only)
+│   │   ├── company-lookup.ts     # Ticker in the URL → company, case-insensitive
+│   │   ├── market.ts             # Yahoo snapshot/history + EODHD for the landing page (server-only)
+│   │   ├── price-history.ts      # Chart periods and types
+│   │   ├── history-service.ts    # Caching of the chart history
 │   │   ├── quote-service.ts      # Caching and refresh of the OMXS30 quotes
 │   │   ├── quote-store.ts        # Supabase cache, `stock_quotes` (server-only)
 │   │   ├── yahoo.ts              # Yahoo Finance provider and 1D/1M/1Y calculation
@@ -250,6 +270,7 @@ thesis-web/
 │   │       └── middleware.ts     # updateSession — token refresh
 │   │
 │   ├── test/
+│   │   ├── dom.ts                # Browser environment for component tests (happy-dom)
 │   │   └── page-loader.mjs       # Lets `node --test` render TSX pages
 │   │
 │   └── proxy.ts                  # Next.js 16 proxy (session handling)
@@ -286,8 +307,8 @@ thesis-web/
 
 - **EODHD free plan.** The current key only allows EOD data. Fundamentals and
   the earnings calendar are locked, so P/E, P/S, dividend yield and "next report
-  date" are not wired up. Quotes are cached for 5 minutes to respect the low
-  daily quota.
+  date" are not wired up. Quotes are cached for 90 minutes during trading hours
+  to respect the low daily quota.
 - **Yahoo Finance is unofficial.** The endpoint has no SLA or published terms for
   commercial use, and can change without notice.
 - **Metrics cache.** The backend caches extracted metrics per company in
@@ -300,9 +321,9 @@ thesis-web/
 
 The app deploys cleanly to [Vercel](https://vercel.com/new). Remember to set the
 environment variables (`NEXT_PUBLIC_SUPABASE_URL`,
-`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `EODHD_API_KEY` and optionally
-`SUPABASE_SERVICE_ROLE_KEY`) in the project settings, and
-point the API base in `src/lib/api.ts` at the deployed backend.
+`NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_API_BASE` with the deployed
+backend's origin, and optionally `EODHD_API_KEY` and
+`SUPABASE_SERVICE_ROLE_KEY`) in the project settings.
 
 ## Link to the site (still testing it )
 https://thesis-black.vercel.app

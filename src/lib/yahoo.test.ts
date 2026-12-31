@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { monthsBefore } from "./stock-quote.ts";
-import { parseYahooChart } from "./yahoo.ts";
+import { parseYahooChart, parseYahooHistory } from "./yahoo.ts";
 
 const epoch = (date: string, time = "09:00") => Date.parse(`${date}T${time}:00+01:00`) / 1000;
 
@@ -128,4 +128,46 @@ test("en månad bakåt stannar på månadens sista dag", () => {
   assert.equal(monthsBefore("2026-03-31", 1), "2026-02-28");
   assert.equal(monthsBefore("2028-02-29", 12), "2027-02-28");
   assert.equal(monthsBefore("2026-01-15", 1), "2025-12-15");
+});
+
+function historyBody(interval: string, bars: [time: string, close: number | null][], lastTrade: string, price: number) {
+  const seconds = (iso: string) => Date.parse(iso) / 1000;
+  return {
+    chart: {
+      result: [
+        {
+          meta: { regularMarketPrice: price, regularMarketTime: seconds(lastTrade), dataGranularity: interval },
+          timestamp: bars.map(([time]) => seconds(time)),
+          indicators: { quote: [{ close: bars.map(([, close]) => close) }] },
+        },
+      ],
+    },
+  };
+}
+
+test("historik under dagen hoppar över luckor och slutar på senaste avslut", () => {
+  const bars: [string, number | null][] = [
+    ["2026-12-29T08:00:00Z", 350],
+    ["2026-12-29T08:05:00Z", null],
+    ["2026-12-29T16:25:00Z", 352],
+  ];
+  assert.deepEqual(parseYahooHistory(historyBody("5m", bars, "2026-12-29T16:29:55Z", 354.2)), {
+    closes: [350, 352, 354.2],
+    from: "2026-12-29T08:00:00.000Z",
+    to: "2026-12-29T16:29:55.000Z",
+  });
+});
+
+test("dagshistorik räknar inte senaste avslut två gånger", () => {
+  const bars: [string, number][] = [
+    ["2026-12-28T08:00:00Z", 350],
+    ["2026-12-29T08:00:00Z", 354.2],
+  ];
+  assert.deepEqual(parseYahooHistory(historyBody("1d", bars, "2026-12-29T16:29:55Z", 354.2))?.closes, [350, 354.2]);
+});
+
+test("historik med färre än två kurser eller oväntat format ger null", () => {
+  assert.equal(parseYahooHistory(historyBody("1d", [["2026-12-29T08:00:00Z", 74]], "2026-12-29T16:29:55Z", 74)), null);
+  assert.equal(parseYahooHistory({ chart: { result: null } }), null);
+  assert.equal(parseYahooHistory(null), null);
 });

@@ -7,6 +7,7 @@ import ReportPending from "@/components/ReportPending";
 import { askCompany } from "@/lib/api";
 import {
   findCompany,
+  routeOnCompanyPage,
   routeQuestion,
   type ClarifyReason,
   type QuestionRoute,
@@ -39,10 +40,21 @@ type Clarification = Extract<QuestionRoute, { action: "clarify" }>;
 
 const companyName = (ticker: string) => findCompany(ticker)?.name ?? ticker;
 
+/** Bolagssidan, där frågan ställs direkt vid laddning. */
+const companyPageHref = (ticker: string, question: string) =>
+  question ? `/${ticker}?${new URLSearchParams({ q: question })}` : `/${ticker}`;
+
 /* Så många bolag räknas upp i löptext innan antalet anges i stället. */
 const MAX_LISTED = 6;
 
-function clarifyText({ reason, tickers }: Clarification): { title: string; body: string } {
+/** `pageCompany` är bolaget på bolagssidan. På dashboarden är det null. */
+function clarifyText({ reason, tickers }: Clarification, pageCompany: string | null): { title: string; body: string } {
+  if (pageCompany && reason === "filter-conflict") {
+    return {
+      title: "Frågan nämner ett annat bolag",
+      body: `Den här sidan svarar bara utifrån rapporten från ${pageCompany}. Vilket bolag gäller frågan?`,
+    };
+  }
   const names = new Intl.ListFormat("sv", { type: "conjunction" }).format(tickers.map(companyName));
   const indexed =
     tickers.length > MAX_LISTED ? `rapporter från ${tickers.length} bolag` : `rapporter från ${names}`;
@@ -129,12 +141,12 @@ export default function AskBox({
     try {
       const res = await askCompany(ticker, question);
       const pages = [...new Set(res.sources.map((s) => s.page_number))].sort((a, b) => a - b);
-      result = { answer: res.answer, pages };
+      result = { answer: res.answer, pages, truncated: res.truncated };
     } catch (e) {
       /* fetch kastar TypeError ("Failed to fetch") när backend inte går att nå. */
       const error =
         e instanceof Error && !(e instanceof TypeError)
-          ? `${e.message}.`
+          ? e.message.replace(/[^.!?]$/, "$&.")
           : "Kunde inte nå analysmotorn. Kontrollera anslutningen.";
       result = { error };
     }
@@ -155,16 +167,15 @@ export default function AskBox({
   function submit(raw: string) {
     const question = raw.trim();
     if (!question || loading) return;
-    if (company) {
-      ask(company.ticker, question);
-      return;
-    }
-    const route = routeQuestion(question, {
-      locked: filter,
-      last,
-      pending: clarification?.question || null,
-      available: withReports.map((c) => c.ticker),
-    });
+    const pending = clarification?.question || null;
+    const route = company
+      ? routeOnCompanyPage(question, company.ticker, pending)
+      : routeQuestion(question, {
+          locked: filter,
+          last,
+          pending,
+          available: withReports.map((c) => c.ticker),
+        });
     if (route.action === "ask") {
       if (filter) setFilter(route.ticker);
       ask(route.ticker, route.question, route.followUp);
@@ -191,7 +202,7 @@ export default function AskBox({
 
   function chooseCompany(ticker: string) {
     if (!clarification) return;
-    if (clarification.reason === "filter-conflict") setFilter(ticker);
+    if (clarification.reason === "filter-conflict" && !company) setFilter(ticker);
     ask(ticker, clarification.question);
   }
 
@@ -204,7 +215,7 @@ export default function AskBox({
   }, [initialQuestion]);
 
   const suggestions = lockedTicker ? COMPANY_SUGGESTIONS : SUGGESTIONS;
-  const clarify = clarification && clarifyText(clarification);
+  const clarify = clarification && clarifyText(clarification, company?.name ?? null);
 
   return (
     <div>
@@ -287,11 +298,27 @@ export default function AskBox({
                       {s}
                     </button>
                   ))
-                : clarification.tickers.map((t) => (
-                    <button key={t} type="button" onClick={() => chooseCompany(t)} className={PILL}>
-                      {companyName(t)} <span className="ml-1 font-mono text-[11px] text-mute">{t}</span>
-                    </button>
-                  ))}
+                : clarification.tickers.map((t) => {
+                    const label = (
+                      <>
+                        {t === company?.ticker ? company.name : companyName(t)}{" "}
+                        <span className="ml-1 font-mono text-[11px] text-mute">{t}</span>
+                      </>
+                    );
+                    if (!company || t === company.ticker) {
+                      /* Utan fråga (bara ett bolagsnamn) finns inget att ställa här. */
+                      return clarification.question ? (
+                        <button key={t} type="button" onClick={() => chooseCompany(t)} className={PILL}>
+                          {label}
+                        </button>
+                      ) : null;
+                    }
+                    return (
+                      <Link key={t} href={companyPageHref(t, clarification.question)} className={PILL}>
+                        {label} <span aria-hidden="true">→</span>
+                      </Link>
+                    );
+                  })}
             </div>
           </section>
         )}

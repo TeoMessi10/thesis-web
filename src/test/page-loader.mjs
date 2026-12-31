@@ -12,7 +12,8 @@ const SRC = new URL("../", import.meta.url).href;
 
 /* Inloggningen läser cookies via Next och fungerar bara i en riktig förfrågan. */
 const STUBS = {
-  "@/lib/supabase/server": "export const requireUser = async () => ({ id: 'test' });",
+  "@/lib/supabase/server":
+    "const user = { id: 'test' }; export const requireUser = async () => user; export const getCurrentUser = async () => user;",
 };
 
 function findSource(url) {

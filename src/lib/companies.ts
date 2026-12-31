@@ -223,3 +223,13 @@ export function routeQuestion(raw: string, { locked, last, pending, available }:
     question,
   };
 }
+
+/** Som routeQuestion, men för en bolagssida där bolaget inte går att byta.
+    Allt som gäller ett annat bolag blir en konflikt, även när bara bolagets namn
+    skrivs (då är `question` tom). Sidans bolag ligger alltid först i `tickers`. */
+export function routeOnCompanyPage(raw: string, ticker: string, pending: string | null): QuestionRoute {
+  const route = routeQuestion(raw, { locked: ticker, last: null, pending, available: [] });
+  const target = route.action === "ask" ? route.ticker : route.tickers[0];
+  if (target === ticker) return route;
+  return { action: "clarify", reason: "filter-conflict", tickers: [ticker, target], question: route.question };
+}

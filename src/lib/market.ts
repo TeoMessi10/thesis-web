@@ -1,7 +1,8 @@
 /**
  * Börsdata — körs ENBART på servern (server components + route handlers).
- * Kurserna på Marknad och Bolag hämtas via `getOmxs30Snapshot()` längst ned
- * (Yahoo Finance). Allt annat i filen är EODHD och beskrivs här.
+ * Marknad, Bolag och bolagssidorna använder Yahoo Finance: `getOmxs30Snapshot()`
+ * och `getCompanyHistory()` längst ned. Allt annat i filen är EODHD, som bara
+ * landningssidan och OMXS30-indexet i naven använder. Det beskrivs här.
  *
  * Nyckeln (EODHD_API_KEY i .env.local) saknar NEXT_PUBLIC_-prefix och får
  * aldrig nå webbläsaren. Importera ALDRIG den här modulen som *värde* i en
@@ -23,6 +24,8 @@ import type { StockQuoteSnapshot } from "./stock-quote";
 import { KNOWN_COMPANIES } from "./companies";
 import { spendBudget } from "./eodhd-budget";
 import { isMarketOpen } from "./market-hours";
+import { createHistoryService } from "./history-service";
+import type { Period, PriceHistory } from "./price-history";
 import { createQuoteService } from "./quote-service";
 import { createSupabaseQuoteStore } from "./quote-store";
 import { yahooProvider } from "./yahoo";
@@ -34,9 +37,8 @@ export { fmtPrice, fmtSigned, fmtPct } from "./format";
 
 const BASE = "https://eodhd.com/api";
 
-/* Alla symboler appen visar — hämtas i ETT anrop så att tape, nav, dashboard
-   och bolagssidor delar samma cachade svar. Lägg till nya bolag här (eller, på
-   sikt, hämta listan från databasen) så täcks de av samma enda anrop. */
+/* Symbolerna på landningssidan och i naven — hämtas i ETT anrop så att de delar
+   samma cachade svar. */
 const TRACKED = [
   "OMXS30",
   "VOLV-B",
@@ -56,8 +58,7 @@ const envInt = (v: string | undefined, fallback: number) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 /* Hur ofta kurscachen får förnyas mot EODHD. Under börstid: ~90 min ⇒ ≤ ~6
-   anrop på en 8,5 h handelsdag — lämnar utrymme för nyheter (5/bolag) inom
-   dagsbudgeten. När stängt: 6 h (kursen rör sig ändå inte). */
+   anrop på en 8,5 h handelsdag. När stängt: 6 h (kursen rör sig ändå inte). */
 const REFRESH_OPEN_MS = envInt(process.env.EODHD_REFRESH_OPEN_MS, 90 * 60_000);
 const REFRESH_CLOSED_MS = envInt(process.env.EODHD_REFRESH_CLOSED_MS, 6 * 60 * 60_000);
 /* Historik (EOD) ändras en gång per dygn — cacha länge. */
@@ -197,12 +198,16 @@ export async function getPriceHistory(ticker: string, months = 6): Promise<numbe
   }
 }
 
-/* ---- Marknad och Bolag: alla OMXS30-bolag med 1D/1M/1Y ---- */
+/* ---- Marknad, Bolag och bolagssidor: alla OMXS30-bolag med 1D/1M/1Y ---- */
 type Omxs30Service = () => Promise<StockQuoteSnapshot>;
+type HistoryService = (ticker: string, period: Period) => Promise<PriceHistory | null>;
 
 /* Next kan ladda modulen en gång per sida och route. Utan en gemensam plats i
    processen skulle varje kopia få sin egen cache och göra egna anrop. */
-const shared = globalThis as typeof globalThis & { omxs30Service?: Omxs30Service };
+const shared = globalThis as typeof globalThis & {
+  omxs30Service?: Omxs30Service;
+  historyService?: HistoryService;
+};
 
 /** Byt `provider` för att använda en annan kurskälla än Yahoo Finance. */
 export function getOmxs30Snapshot(): Promise<StockQuoteSnapshot> {
@@ -212,4 +217,10 @@ export function getOmxs30Snapshot(): Promise<StockQuoteSnapshot> {
     store: createSupabaseQuoteStore(),
   });
   return shared.omxs30Service();
+}
+
+/** Kurshistorik till grafen på bolagssidan. Null när historik saknas. */
+export function getCompanyHistory(ticker: string, period: Period): Promise<PriceHistory | null> {
+  shared.historyService ??= createHistoryService({ provider: yahooProvider });
+  return shared.historyService(ticker, period);
 }
