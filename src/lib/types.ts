@@ -28,6 +28,7 @@ export interface Source {
 export interface AskResponse {
   answer: string;
   sources: Source[];
+  truncated?: boolean; // svaret blev för långt och har kortats; saknas i äldre API-versioner
 }
 
 export interface ReportMetric {

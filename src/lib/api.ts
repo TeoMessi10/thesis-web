@@ -1,27 +1,21 @@
 import { companyList } from "./companies";
 import { Company, CompanyListItem, AskResponse, MetricsResponse } from "./types";
 
-/* Backend-origin. Sätts via NEXT_PUBLIC_API_BASE_URL i produktion (Railway-URL,
+/* Backend-origin. Sätts via NEXT_PUBLIC_API_BASE i produktion (Railway-URL,
    t.ex. https://thesis-api.up.railway.app) och faller tillbaka på lokal backend
    under utveckling. Måste vara NEXT_PUBLIC_ eftersom askCompany anropas från
    klienten. API:t versioneras i sökvägen (/api/v1) — den läggs på här. */
-const API_ORIGIN =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, "") ?? "http://127.0.0.1:8000";
 const API_BASE = `${process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000"}/api/v1`;
 
-/** Hämtar ett bolag baserat på ticker. Kastar fel om bolaget inte finns.
+/** Hämtar ett bolag baserat på ticker. Null om bolaget inte finns.
    Namn/sektor ändras nästan aldrig — cachas 1 h så dashboard/bolagssidor
    inte väntar på backend (Railway kan dessutom kallstarta). */
-export async function getCompany(ticker: string): Promise<Company> {
+export async function getCompany(ticker: string): Promise<Company | null> {
   const res = await fetch(`${API_BASE}/companies/${ticker}`, {
     next: { revalidate: 3600 },
   });
-  if (!res.ok) {
-    if (res.status === 404) {
-      throw new Error(`Bolaget "${ticker}" hittades inte`);
-    }
-    throw new Error(`Fel vid hämtning (${res.status})`);
-  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Fel vid hämtning (${res.status})`);
   return res.json();
 }
 
@@ -55,6 +49,17 @@ export async function getMetrics(ticker: string): Promise<MetricsResponse> {
   return res.json();
 }
 
+/** Felmeddelandet i `detail`: en text (429) eller en lista med valideringsfel (422). */
+async function errorDetail(res: Response): Promise<string | null> {
+  try {
+    const { detail } = await res.json();
+    const message = Array.isArray(detail) ? detail[0]?.msg : detail;
+    return typeof message === "string" && message.trim() ? message.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Ställer en fråga om ett bolag och får ett källtroget svar. */
 export async function askCompany(
   ticker: string,
@@ -66,7 +71,9 @@ export async function askCompany(
     body: JSON.stringify({ question }),
   });
   if (!res.ok) {
-    throw new Error(`Fel vid fråga (${res.status})`);
+    /* Bara de här felen har ett svenskt meddelande som är skrivet för användaren. */
+    const detail = [422, 429].includes(res.status) ? await errorDetail(res) : null;
+    throw new Error(detail ?? `Fel vid fråga (${res.status})`);
   }
   return res.json();
 }

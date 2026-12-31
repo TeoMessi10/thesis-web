@@ -17,10 +17,10 @@ export interface Exchange {
   /** Bolaget ärvdes från föregående fråga i stället för att nämnas. */
   followUp: boolean;
   /** `null` medan svaret hämtas, "no-report" när bolaget saknar indexerad rapport. */
-  result: { answer: string; pages: number[] } | { error: string } | "no-report" | null;
+  result: { answer: string; pages: number[]; truncated?: boolean } | { error: string } | "no-report" | null;
 }
 
-function Answer({ answer, pages }: { answer: string; pages: number[] }) {
+function Answer({ answer, pages, truncated }: { answer: string; pages: number[]; truncated?: boolean }) {
   const blocks = useMemo(() => parseAnswer(answer), [answer]);
   const cited = useMemo(() => citedPages(blocks), [blocks]);
   const [activePage, setActivePage] = useState<number | null>(null);
@@ -39,6 +39,11 @@ function Answer({ answer, pages }: { answer: string; pages: number[] }) {
           chipsRef.current?.scrollIntoView({ block: "nearest" });
         }}
       />
+      {truncated && (
+        <p className="mt-5 text-[12.5px] text-mute">
+          Svaret blev för långt och har kortats. Ställ en mer avgränsad fråga för att få med allt.
+        </p>
+      )}
       {pages.length > 0 && (
         <div ref={chipsRef} className="mt-6 flex scroll-mb-8 flex-wrap items-center gap-2">
           <span className={`${ML} mr-1 text-mute`}>Källor i rapporten</span>
@@ -147,7 +152,7 @@ export default function AnswerCard({
         </div>
       )}
 
-      {result && !noReport && "answer" in result && <Answer answer={result.answer} pages={result.pages} />}
+      {result && !noReport && "answer" in result && <Answer {...result} />}
 
       {showFigures && !noReport && <KeyFigures ticker={ticker} />}
     </article>
