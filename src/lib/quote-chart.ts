@@ -28,7 +28,10 @@ export function buildChart(closes: number[]): ChartData {
 
   /* Prisnivåer vid gridlinjerna y=40/100/160 (extrapolerat ovanför kurvtoppen). */
   const priceAt = (y: number) => max - ((y - TOP) / (BOT - TOP)) * span;
-  const gridLabels = [40, 100, 160].map((y) => String(Math.round(priceAt(y))));
+  /* Decimaler när linjerna ligger tätt, annars får alla tre samma siffra. */
+  const step = (60 / (BOT - TOP)) * span;
+  const decimals = step >= 2 ? 0 : step >= 0.2 ? 1 : 2;
+  const gridLabels = [40, 100, 160].map((y) => priceAt(y).toFixed(decimals).replace(".", ","));
 
   return { linePath, areaPath, end: { x: ex, y: ey }, gridLabels };
 }

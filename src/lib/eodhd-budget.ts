@@ -1,4 +1,4 @@
-/* Delad dagsbudget för ALLA EODHD-anrop (kurser, historik, nyheter).
+/* Delad dagsbudget för ALLA EODHD-anrop (kurser och historik).
    Gratisplanen tillåter ~20 anrop/dygn — vi håller oss under med marginal.
 
    OBS: räknaren ligger i serverns minne. Den nollas vid omstart och delas inte
